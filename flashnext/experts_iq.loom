@@ -1,0 +1,360 @@
+// Copyright 2026 bong-water-water-bong
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Routed expert gate/up rows in IQ3_XXS and IQ2_S for the Flash-Next re-target (engine#679), in the loom-fun
+// card's expert shape (kernel/experts.loom: one wave32 per feature row, lanes over the 2560-value input, bf16
+// activations). The per-format decode is our fork corpus's lane functions (gen/kquant_lanes.loom, lifted by
+// lift_corpus.py, proven there against the CPU): 16 lanes own one 256-value block, 16 values each, so a wave32
+// takes two blocks per step (block = lane >> 4, step 2; lane16 = lane & 15). The grid table lives in workgroup
+// memory (kernels cannot read Loom rodata on amdgpu), filled once per workgroup by its four subgroups.
+
+func.decl @ggml_kquant_iq3xxs_grid_fill(%grid: buffer, %chunk: index)
+func.decl @ggml_kquant_iq2s_grid_fill(%grid: buffer, %chunk: index)
+func.decl @ggml_kquant_iq3xxs_lane_parts(%grid: buffer, %weight: buffer, %row_base: offset, %block: index, %lane16: index) -> (vector<16xf32>, f32, index)
+func.decl @ggml_kquant_iq2s_lane_parts(%grid: buffer, %weight: buffer, %row_base: offset, %block: index, %lane16: index) -> (vector<16xf32>, f32, index)
+
+// One lane's share of row . x[token] for an IQ3_XXS (98-byte) or IQ2_S (82-byte) row of width values.
+func.def public inline @fn_iq_expert_partial(%is_iq2s: i1, %grid: buffer, %width: index, %token: index, %row: index, %lane: index, %input: buffer, %weight: buffer) -> (f32) {
+  %c2 = index.constant 2 : index
+  %c16 = index.constant 16 : index
+  %c256 = index.constant 256 : index
+  %iq3xxs_bytes = index.constant 98 : offset
+  %iq2s_bytes = index.constant 82 : offset
+  %element_bytes = index.constant 2 : offset
+  %block_bytes = scf.select %is_iq2s, %iq2s_bytes, %iq3xxs_bytes : offset
+  %blocks = index.div %width, %c256 : index
+  %row_bytes = index.scale %blocks, %block_bytes : index, offset -> offset
+  %row_base = index.scale %row, %row_bytes : index, offset -> offset
+  %half = index.div %lane, %c16 : index
+  %lane16 = index.rem %lane, %c16 : index
+  %input_row_bytes = index.scale %width, %element_bytes : index, offset -> offset
+  %input_row = index.scale %token, %input_row_bytes : index, offset -> offset
+  %zero = scalar.constant 0.0 : f32
+  %result = scf.for %block = [%half to %blocks step %c2](%acc = %zero : f32) -> (f32) {
+    %values, %scale, %position = scf.if %is_iq2s -> (vector<16xf32>, f32, index) {
+      %v, %s, %p = func.call @ggml_kquant_iq2s_lane_parts(%grid, %weight, %row_base, %block, %lane16) : (buffer, buffer, offset, index, index) -> (vector<16xf32>, f32, index)
+      scf.yield %v, %s, %p : vector<16xf32>, f32, index
+    } else {
+      %v, %s, %p = func.call @ggml_kquant_iq3xxs_lane_parts(%grid, %weight, %row_base, %block, %lane16) : (buffer, buffer, offset, index, index) -> (vector<16xf32>, f32, index)
+      scf.yield %v, %s, %p : vector<16xf32>, f32, index
+    }
+    %first_value = index.madd %block, %c256, %position : index
+    %value_bytes = index.scale %first_value, %element_bytes : index, offset -> offset
+    %input_origin = index.add %input_row, %value_bytes : offset
+    %view = buffer.view %input[%input_origin] : buffer -> view<16xbf16>
+    %packed = vector.load %view[0] : view<16xbf16> -> vector<16xbf16>
+    %activations = vector.extf %packed : vector<16xbf16> to vector<16xf32>
+    %products = vector.mulf %values, %activations : vector<16xf32>
+    %dot = vector.reduce<addf> %products, %zero : vector<16xf32>, f32
+    %next = scalar.fmaf %dot, %scale, %acc : f32
+    scf.yield %next : f32
+  }
+  func.return %result : f32
+}
+
+// Bucketed form: one decoded weight chunk per step against up to 4 activation rows (the card's route records:
+// rows[i] = token, live in 1..4). Each row keeps its own accumulator and the same per-row reduction order as
+// @fn_iq_expert_partial.
+func.def public inline @fn_iq_expert_rows_partial(%is_iq2s: i1, %grid: buffer, %width: index, %rows: vector<4xi32>, %live: index, %row: index, %lane: index, %input: buffer, %weight: buffer) -> (vector<4xf32>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c16 = index.constant 16 : index
+  %c256 = index.constant 256 : index
+  %iq3xxs_bytes = index.constant 98 : offset
+  %iq2s_bytes = index.constant 82 : offset
+  %element_bytes = index.constant 2 : offset
+  %block_bytes = scf.select %is_iq2s, %iq2s_bytes, %iq3xxs_bytes : offset
+  %blocks = index.div %width, %c256 : index
+  %row_bytes = index.scale %blocks, %block_bytes : index, offset -> offset
+  %row_base = index.scale %row, %row_bytes : index, offset -> offset
+  %half = index.div %lane, %c16 : index
+  %lane16 = index.rem %lane, %c16 : index
+  %input_row_bytes = index.scale %width, %element_bytes : index, offset -> offset
+  %zero = scalar.constant 0.0 : f32
+  %initial = vector.splatf 0.0 : vector<4xf32>
+  %result = scf.for %block = [%half to %blocks step %c2](%sums = %initial : vector<4xf32>) -> (vector<4xf32>) {
+    %values, %scale, %position = scf.if %is_iq2s -> (vector<16xf32>, f32, index) {
+      %v, %s, %p = func.call @ggml_kquant_iq2s_lane_parts(%grid, %weight, %row_base, %block, %lane16) : (buffer, buffer, offset, index, index) -> (vector<16xf32>, f32, index)
+      scf.yield %v, %s, %p : vector<16xf32>, f32, index
+    } else {
+      %v, %s, %p = func.call @ggml_kquant_iq3xxs_lane_parts(%grid, %weight, %row_base, %block, %lane16) : (buffer, buffer, offset, index, index) -> (vector<16xf32>, f32, index)
+      scf.yield %v, %s, %p : vector<16xf32>, f32, index
+    }
+    %first_value = index.madd %block, %c256, %position : index
+    %value_bytes = index.scale %first_value, %element_bytes : index, offset -> offset
+    %next_sums = scf.for %ordinal = [%c0 to %c4 step %c1](%current = %sums : vector<4xf32>) -> (vector<4xf32>) unroll schedule(linear) {
+      %active = index.cmp ult, %ordinal, %live : index
+      %next = scf.if %active -> (vector<4xf32>) {
+        %row_word = vector.extract %rows[%ordinal] : vector<4xi32> -> i32
+        %row_value = index.cast %row_word : i32 to index
+        %input_index = index.assume %row_value [range(%row_value, 0, 327679)] : index
+        %input_row = index.scale %input_index, %input_row_bytes : index, offset -> offset
+        %input_origin = index.add %input_row, %value_bytes : offset
+        %view = buffer.view %input[%input_origin] : buffer -> view<16xbf16>
+        %packed = vector.load %view[0] : view<16xbf16> -> vector<16xbf16>
+        %activations = vector.extf %packed : vector<16xbf16> to vector<16xf32>
+        %products = vector.mulf %values, %activations : vector<16xf32>
+        %dot = vector.reduce<addf> %products, %zero : vector<16xf32>, f32
+        %prior = vector.extract %current[%ordinal] : vector<4xf32> -> f32
+        %sum = scalar.fmaf %dot, %scale, %prior : f32
+        %updated = vector.insert %sum into %current[%ordinal] : f32, vector<4xf32>
+        scf.yield %updated : vector<4xf32>
+      } else {
+        scf.yield %current : vector<4xf32>
+      }
+      scf.yield %next : vector<4xf32>
+    }
+    scf.yield %next_sums : vector<4xf32>
+  }
+  func.return %result : vector<4xf32>
+}
+
+// ---- prefill (the card's expert GEMM contract, kernel/expert_matrix.loom @expert_affine_coefficients) ----
+// (grid, weight, row_origin, block32, half) -> (16 signed codes, f32 scale, bias 0) for values half*16 .. +15 of the row's
+// 32-value block block32. The lane functions already return exactly that half-group: lane16 = 2 (block32 % 8) + half,
+// block = block32 / 8; their values are integers (grid magnitude x sign: IQ3_XXS +-4..62, IQ2_S +-8, 25, 43), exact in
+// int8. The caller owns the grid (workgroup memory, filled once per workgroup).
+func.def public inline @fn_iq_chunk16(%is_iq2s: i1, %grid: buffer, %weight: buffer, %row_origin: offset, %block32: index, %half: index) -> (vector<16xi8>, f32, f32) {
+  %c2 = index.constant 2 : index
+  %c8 = index.constant 8 : index
+  %block = index.div %block32, %c8 : index
+  %group = index.rem %block32, %c8 : index
+  %lane16 = index.madd %group, %c2, %half : index
+  %values, %scale, %position = scf.if %is_iq2s -> (vector<16xf32>, f32, index) {
+    %v, %s, %p = func.call @ggml_kquant_iq2s_lane_parts(%grid, %weight, %row_origin, %block, %lane16) : (buffer, buffer, offset, index, index) -> (vector<16xf32>, f32, index)
+    scf.yield %v, %s, %p : vector<16xf32>, f32, index
+  } else {
+    %v, %s, %p = func.call @ggml_kquant_iq3xxs_lane_parts(%grid, %weight, %row_origin, %block, %lane16) : (buffer, buffer, offset, index, index) -> (vector<16xf32>, f32, index)
+    scf.yield %v, %s, %p : vector<16xf32>, f32, index
+  }
+  %codes = vector.fptosi %values : vector<16xf32> to vector<16xi8>
+  %zero = scalar.constant 0.0 : f32
+  func.return %codes, %scale, %zero : vector<16xi8>, f32, f32
+}
+
+amdgpu.target<gfx11-generic> @fn_iq_test_wave32 {subgroup_size = 32}
+
+// Test kernel (oracle tests only): the card's routed gate/up launch shape. workgroups = (rows / 4, tokens, slots),
+// 128 threads; ids [tokens, slots] i32 pick the expert; gate and up are [experts, rows, width] in one format;
+// outputs gate[token, slot, row] and up[token, slot, row] in f32 (before SwiGLU, so each is checked on its own).
+kernel.def target(@fn_iq_test_wave32) export("fn_iq_test_expert_gate_up") @fn_iq_test_expert_gate_up(%rows: index, %token_count: index, %slots: index) {
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %groups = index.div %rows, %c4 : index
+  %threads = index.constant 128 : index
+  kernel.launch.config workgroups(%groups, %token_count, %slots) workgroup_size(%threads, %c1, %c1) : index
+} launch(%is_iq2s_arg: i32, %width_arg: i32, %rows_arg: i32, %experts_arg: i32, %slots_arg: i32, %tokens_arg: i32, %input_arg: buffer, %ids_arg: buffer, %gate_arg: buffer, %up_arg: buffer, %gate_out_arg: buffer, %up_out_arg: buffer) {
+  %input, %ids, %gate_w, %up_w, %gate_out, %up_out = buffer.assume.noalias %input_arg, %ids_arg, %gate_arg, %up_arg, %gate_out_arg, %up_out_arg : buffer, buffer, buffer, buffer, buffer, buffer
+  %c0 = index.constant 0 : index
+  %c1_i32 = scalar.constant 1 : i32
+  %c4 = index.constant 4 : index
+  %is_iq2s = scalar.cmpi eq, %is_iq2s_arg, %c1_i32 : i32
+  %width_raw = index.cast %width_arg : i32 to index
+  %rows_raw = index.cast %rows_arg : i32 to index
+  %experts_raw = index.cast %experts_arg : i32 to index
+  %slots_raw = index.cast %slots_arg : i32 to index
+  %tokens_raw = index.cast %tokens_arg : i32 to index
+  %width = index.assume %width_raw [range(%width_raw, 256, 16384), multiple_of(%width_raw, 256)] : index
+  %rows = index.assume %rows_raw [range(%rows_raw, 4, 65536), multiple_of(%rows_raw, 4)] : index
+  %experts = index.assume %experts_raw [range(%experts_raw, 1, 512)] : index
+  %slots = index.assume %slots_raw [range(%slots_raw, 1, 16)] : index
+  %tokens = index.assume %tokens_raw [range(%tokens_raw, 1, 64)] : index
+  %wave = kernel.subgroup.id : index
+  %lane = kernel.subgroup.lane.id : index
+  %grid_bytes = index.constant 4096 : offset
+  %grid = buffer.alloca<workgroup> align(16) %grid_bytes : buffer
+  scf.if %is_iq2s {
+    func.call @ggml_kquant_iq2s_grid_fill(%grid, %wave) : (buffer, index) -> ()
+  } else {
+    func.call @ggml_kquant_iq3xxs_grid_fill(%grid, %wave) : (buffer, index) -> ()
+  }
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %group = kernel.workgroup.id<x> : index
+  %token = kernel.workgroup.id<y> : index
+  %slot = kernel.workgroup.id<z> : index
+  %feature = index.madd %group, %c4, %wave : index
+  %token_ok = index.cmp ult, %token, %tokens : index
+  %slot_ok = index.cmp ult, %slot, %slots : index
+  %feature_ok = index.cmp ult, %feature, %rows : index
+  %ts_ok = scalar.andi %token_ok, %slot_ok : i1
+  %in_bounds = scalar.andi %ts_ok, %feature_ok : i1
+  scf.if %in_bounds {
+    %origin = index.constant 0 : offset
+    %ids_view = buffer.view %ids[%origin] : buffer -> view<[%tokens]x[%slots]xi32>
+    %expert_i32 = view.load %ids_view[%token, %slot] : view<[%tokens]x[%slots]xi32> -> i32
+    %expert_index = index.cast %expert_i32 : i32 to index
+    %expert = index.assume %expert_index [range(%expert_index, 0, 511)] : index
+    %row = index.madd %expert, %rows, %feature : index
+    %gate_partial = func.call @fn_iq_expert_partial(%is_iq2s, %grid, %width, %token, %row, %lane, %input, %gate_w) : (i1, buffer, index, index, index, index, buffer, buffer) -> (f32)
+    %up_partial = func.call @fn_iq_expert_partial(%is_iq2s, %grid, %width, %token, %row, %lane, %input, %up_w) : (i1, buffer, index, index, index, index, buffer, buffer) -> (f32)
+    %gate = kernel.subgroup.reduce<addf> %gate_partial : f32
+    %up = kernel.subgroup.reduce<addf> %up_partial : f32
+    %leader = index.cmp eq, %lane, %c0 : index
+    scf.if %leader {
+      %gate_view = buffer.view %gate_out[%origin] : buffer -> view<[%tokens]x[%slots]x[%rows]xf32>
+      %up_view = buffer.view %up_out[%origin] : buffer -> view<[%tokens]x[%slots]x[%rows]xf32>
+      view.store %gate, %gate_view[%token, %slot, %feature] : f32, view<[%tokens]x[%slots]x[%rows]xf32>
+      view.store %up, %up_view[%token, %slot, %feature] : f32, view<[%tokens]x[%slots]x[%rows]xf32>
+    }
+  }
+  kernel.return
+}
+
+// Test kernel (oracle tests only): the card's bucketed gate/up shape (kernel/expert_buckets.loom). tasks = [count]
+// then records of 6 i32 (expert, live 1..4, 4 route ids); a fixed set of workers strides over (task, feature) with one
+// wave per feature; input row = route / slots; outputs gate[route, row] and up[route, row] in f32.
+kernel.def target(@fn_iq_test_wave32) export("fn_iq_test_bucket_gate_up") @fn_iq_test_bucket_gate_up(%workers: index) {
+  %c1 = index.constant 1 : index
+  %threads = index.constant 128 : index
+  kernel.launch.config workgroups(%workers, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%is_iq2s_arg: i32, %width_arg: i32, %rows_arg: i32, %slots_arg: i32, %routes_arg: i32, %records_arg: i32, %workers_arg: i32, %input_arg: buffer, %tasks_arg: buffer, %gate_arg: buffer, %up_arg: buffer, %gate_out_arg: buffer, %up_out_arg: buffer) {
+  %input, %tasks, %gate_w, %up_w, %gate_out, %up_out = buffer.assume.noalias %input_arg, %tasks_arg, %gate_arg, %up_arg, %gate_out_arg, %up_out_arg : buffer, buffer, buffer, buffer, buffer, buffer
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c1_i32 = scalar.constant 1 : i32
+  %is_iq2s = scalar.cmpi eq, %is_iq2s_arg, %c1_i32 : i32
+  %width_raw = index.cast %width_arg : i32 to index
+  %rows_raw = index.cast %rows_arg : i32 to index
+  %slots_raw = index.cast %slots_arg : i32 to index
+  %routes_raw = index.cast %routes_arg : i32 to index
+  %records_raw = index.cast %records_arg : i32 to index
+  %workers_raw = index.cast %workers_arg : i32 to index
+  %width = index.assume %width_raw [range(%width_raw, 256, 16384), multiple_of(%width_raw, 256)] : index
+  %rows = index.assume %rows_raw [range(%rows_raw, 4, 65536), multiple_of(%rows_raw, 4)] : index
+  %slots = index.assume %slots_raw [range(%slots_raw, 1, 16)] : index
+  %routes = index.assume %routes_raw [range(%routes_raw, 1, 4096)] : index
+  %record_capacity = index.assume %records_raw [range(%records_raw, 1, 4096)] : index
+  %workers = index.assume %workers_raw [range(%workers_raw, 1, 4096)] : index
+  %wave = kernel.subgroup.id : index
+  %lane = kernel.subgroup.lane.id : index
+  %grid_bytes = index.constant 4096 : offset
+  %grid = buffer.alloca<workgroup> align(16) %grid_bytes : buffer
+  scf.if %is_iq2s {
+    func.call @ggml_kquant_iq2s_grid_fill(%grid, %wave) : (buffer, index) -> ()
+  } else {
+    func.call @ggml_kquant_iq3xxs_grid_fill(%grid, %wave) : (buffer, index) -> ()
+  }
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %origin = index.constant 0 : offset
+  %record_origin = index.constant 4 : offset
+  %header = buffer.view %tasks[%origin] : buffer -> view<1xi32>
+  %records = buffer.view %tasks[%record_origin] : buffer -> view<[%record_capacity]x6xi32>
+  %gate_view = buffer.view %gate_out[%origin] : buffer -> view<[%routes]x[%rows]xf32>
+  %up_view = buffer.view %up_out[%origin] : buffer -> view<[%routes]x[%rows]xf32>
+  %count_word = view.load %header[0] : view<1xi32> -> i32
+  %count_value = index.cast %count_word : i32 to index
+  %count = index.assume %count_value [range(%count_value, 0, %record_capacity)] : index
+  %groups = index.div %rows, %c4 : index
+  %work_count = index.mul %count, %groups : index
+  %worker = kernel.workgroup.id<x> : index
+  %leader = index.cmp eq, %lane, %c0 : index
+  %last_route = index.sub %routes, %c1 : index
+  %slot_vector = vector.splat %slots_arg : vector<4xi32>
+  scf.for %work = [%worker to %work_count step %workers] {
+    %task = index.div %work, %groups : index
+    %group = index.rem %work, %groups : index
+    %feature = index.madd %group, %c4, %wave : index
+    %task_ok = index.cmp ult, %task, %record_capacity : index
+    scf.if %task_ok {
+      %expert_word = view.load %records[%task, 0] : view<[%record_capacity]x6xi32> -> i32
+      %expert_value = index.cast %expert_word : i32 to index
+      %expert = index.assume %expert_value [range(%expert_value, 0, 511)] : index
+      %live_word = view.load %records[%task, 1] : view<[%record_capacity]x6xi32> -> i32
+      %live_value = index.cast %live_word : i32 to index
+      %live = index.assume %live_value [range(%live_value, 1, 4)] : index
+      %route_ids = vector.load %records[%task, 2] : view<[%record_capacity]x6xi32> -> vector<4xi32>
+      %input_rows = vector.divui %route_ids, %slot_vector : vector<4xi32>
+      %row = index.madd %expert, %rows, %feature : index
+      %gate_partial = func.call @fn_iq_expert_rows_partial(%is_iq2s, %grid, %width, %input_rows, %live, %row, %lane, %input, %gate_w) : (i1, buffer, index, vector<4xi32>, index, index, index, buffer, buffer) -> (vector<4xf32>)
+      %up_partial = func.call @fn_iq_expert_rows_partial(%is_iq2s, %grid, %width, %input_rows, %live, %row, %lane, %input, %up_w) : (i1, buffer, index, vector<4xi32>, index, index, index, buffer, buffer) -> (vector<4xf32>)
+      %gate_sums = kernel.subgroup.reduce<addf> %gate_partial : vector<4xf32>
+      %up_sums = kernel.subgroup.reduce<addf> %up_partial : vector<4xf32>
+      scf.if %leader {
+        scf.for %ordinal = [%c0 to %c4 step %c1] unroll schedule(linear) {
+          %active = index.cmp ult, %ordinal, %live : index
+          scf.if %active {
+            %route_word = vector.extract %route_ids[%ordinal] : vector<4xi32> -> i32
+            %route_value = index.cast %route_word : i32 to index
+            %route = index.assume %route_value [range(%route_value, 0, %last_route)] : index
+            %g = vector.extract %gate_sums[%ordinal] : vector<4xf32> -> f32
+            %u = vector.extract %up_sums[%ordinal] : vector<4xf32> -> f32
+            view.store %g, %gate_view[%route, %feature] : f32, view<[%routes]x[%rows]xf32>
+            view.store %u, %up_view[%route, %feature] : f32, view<[%routes]x[%rows]xf32>
+          }
+        }
+      }
+    }
+  }
+  kernel.return
+}
+
+// Test kernel (oracle tests only): every 16-value half of `rows` IQ3_XXS / IQ2_S rows through @fn_iq_chunk16, written as
+// scale * code + bias in f32 (row-major, 2560 values per row). 128 threads per workgroup: the four subgroups fill the grid.
+kernel.def target(@fn_iq_test_wave32) export("fn_iq_chunk16_test_dequant") @fn_iq_chunk16_test_dequant(%halves: index) {
+  %c1 = index.constant 1 : index
+  %c128 = index.constant 128 : index
+  %c127 = index.constant 127 : index
+  %padded = index.add %halves, %c127 : index
+  %groups = index.div %padded, %c128 : index
+  kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%c128, %c1, %c1) : index
+} launch(%is_iq2s_arg: i32, %rows_arg: i32, %weight_arg: buffer, %output_arg: buffer) {
+  %weight, %output = buffer.assume.noalias %weight_arg, %output_arg : buffer, buffer
+  %c1_i32 = scalar.constant 1 : i32
+  %is_iq2s = scalar.cmpi eq, %is_iq2s_arg, %c1_i32 : i32
+  %rows_raw = index.cast %rows_arg : i32 to index
+  %rows = index.assume %rows_raw [range(%rows_raw, 1, 4096)] : index
+  %wave = kernel.subgroup.id : index
+  %grid_bytes = index.constant 4096 : offset
+  %grid = buffer.alloca<workgroup> align(16) %grid_bytes : buffer
+  scf.if %is_iq2s {
+    func.call @ggml_kquant_iq2s_grid_fill(%grid, %wave) : (buffer, index) -> ()
+  } else {
+    func.call @ggml_kquant_iq3xxs_grid_fill(%grid, %wave) : (buffer, index) -> ()
+  }
+  kernel.barrier<workgroup> scope(workgroup) ordering(acq_rel)
+  %c2 = index.constant 2 : index
+  %c16 = index.constant 16 : index
+  %c128 = index.constant 128 : index
+  %width = index.constant 2560 : index
+  %halves_per_row = index.constant 160 : index
+  %iq2s_row = index.constant 820 : offset
+  %iq3xxs_row = index.constant 980 : offset
+  %row_bytes = scf.select %is_iq2s, %iq2s_row, %iq3xxs_row : offset
+  %total = index.mul %rows, %halves_per_row : index
+  %group = kernel.workgroup.id<x> : index
+  %thread = kernel.workitem.id<x> : index
+  %item = index.madd %group, %c128, %thread : index
+  %live = index.cmp ult, %item, %total : index
+  scf.if %live {
+    %row = index.div %item, %halves_per_row : index
+    %h_index = index.rem %item, %halves_per_row : index
+    %block32 = index.div %h_index, %c2 : index
+    %half = index.rem %h_index, %c2 : index
+    %row_origin = index.scale %row, %row_bytes : index, offset -> offset
+    %codes, %scale, %bias = func.call @fn_iq_chunk16(%is_iq2s, %grid, %weight, %row_origin, %block32, %half) : (i1, buffer, buffer, offset, index, index) -> (vector<16xi8>, f32, f32)
+    %wide = vector.sitofp %codes : vector<16xi8> to vector<16xf32>
+    %scales = vector.splat %scale : vector<16xf32>
+    %biases = vector.splat %bias : vector<16xf32>
+    %scaled = vector.mulf %wide, %scales : vector<16xf32>
+    %values = vector.addf %scaled, %biases : vector<16xf32>
+    %origin = index.constant 0 : offset
+    %view = buffer.view %output[%origin] : buffer -> view<[%rows]x2560xf32>
+    %column = index.mul %h_index, %c16 : index
+    vector.store %values, %view[%row, %column] : vector<16xf32>, view<[%rows]x2560xf32>
+  }
+  kernel.return
+}

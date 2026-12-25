@@ -1,0 +1,13 @@
+weights read / decode token: 0.980 GB  (head 0.191 GB)  embed/head 0.19  attn 0.09  ffn 0.70  other 0.00
+matmul params: 1.54 B    BW 228 GB/s   compute 43.8 TFLOP/s @ 85 W (spec 59)
+metric                     ceiling llama.cpp   eff    TARGET   margin   stretch   margin
+decode_tps                   232.6         -     -     189.4              189.4
+decode_tps_1k                226.0         -     -     185.9              185.9
+decode_tps_2k                219.8         -     -     182.4              182.4
+decode_tps_16k               158.5         -     -     142.0              142.0
+decode_tps_32k               120.2         -     -     111.7              111.7
+prefill_1000 @ 85 W        16183.8         -     -    7194.0             9810.1
+prefill_2000 @ 85 W        15685.3         -     -    6972.4             9507.9
+prefill_16000 @ 85 W       10959.2         -     -    4871.6             6643.1
+prefill_32000 @ 85 W        8152.0         -     -    3623.7             4941.5
+c4_steady                    906.1         -     -     634.3              770.2

@@ -1,0 +1,179 @@
+{
+ "gguf": "gguf/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+ "cfg": "roofline/coder-1.5b.llm_config.json",
+ "geometry": {
+  "arch": "qwen2",
+  "L": 28,
+  "hidden": 1536,
+  "heads": 12,
+  "kvh": 2,
+  "kvh_l": [
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2
+  ],
+  "hd": 128,
+  "hd_swa": 128,
+  "window": 0,
+  "sliding": [],
+  "kv_layers": 28,
+  "n_exp": 0,
+  "n_used": 0,
+  "top_k": 0,
+  "idx_heads": 0,
+  "idx_dim": 0,
+  "ratios": [],
+  "gather_rows": 0,
+  "attn": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26,
+   27
+  ]
+ },
+ "weight_bytes_per_token": 980098400,
+ "head_bytes": 191439360,
+ "bytes_by_kind": {
+  "embed/head": 191440224,
+  "attn": 88524800,
+  "ffn": 700127232,
+  "other": 6144
+ },
+ "matmul_params": 1543569408,
+ "efficiency_assumed": {
+  "decode": 0.9,
+  "decode_moe": 0.78,
+  "prefill": 0.33,
+  "c4": 0.7,
+  "c4_moe": 0.85
+ },
+ "stretch_assumed": {
+  "decode": 0.95,
+  "decode_moe": 0.88,
+  "prefill": 0.45,
+  "c4": 0.85,
+  "c4_moe": 0.95
+ },
+ "device": "AMD Ryzen AI Max+ 395 \"Strix Halo\" (gfx1151)",
+ "bw": 228000000000.0,
+ "flops": 43800000000000.0,
+ "power_mode": "85 W",
+ "flops_spec": 59000000000000.0,
+ "draft_gain": 1.0,
+ "metrics": [
+  {
+   "metric": "decode_tps",
+   "ceiling": 232.6,
+   "target": 189.4,
+   "stretch": 189.4
+  },
+  {
+   "metric": "decode_tps_1k",
+   "ceiling": 226.0,
+   "target": 185.9,
+   "stretch": 185.9
+  },
+  {
+   "metric": "decode_tps_2k",
+   "ceiling": 219.8,
+   "target": 182.4,
+   "stretch": 182.4
+  },
+  {
+   "metric": "decode_tps_16k",
+   "ceiling": 158.5,
+   "target": 142.0,
+   "stretch": 142.0
+  },
+  {
+   "metric": "decode_tps_32k",
+   "ceiling": 120.2,
+   "target": 111.7,
+   "stretch": 111.7
+  },
+  {
+   "metric": "prefill_1000",
+   "ceiling": 16183.8,
+   "target": 7194.0,
+   "stretch": 9810.1
+  },
+  {
+   "metric": "prefill_2000",
+   "ceiling": 15685.3,
+   "target": 6972.4,
+   "stretch": 9507.9
+  },
+  {
+   "metric": "prefill_16000",
+   "ceiling": 10959.2,
+   "target": 4871.6,
+   "stretch": 6643.1
+  },
+  {
+   "metric": "prefill_32000",
+   "ceiling": 8152.0,
+   "target": 3623.7,
+   "stretch": 4941.5
+  },
+  {
+   "metric": "c4_steady",
+   "ceiling": 906.1,
+   "target": 634.3,
+   "stretch": 770.2
+  }
+ ],
+ "campaign": {
+  "budget_h": 0.5,
+  "reserve_min": 10,
+  "goals": {}
+ }
+}

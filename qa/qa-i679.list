@@ -1,0 +1,16 @@
+# <audit row repo> <file repo> <file revision> <file or shard glob> <upstream full-precision repo>; smallest first
+Qwen2.5-Coder-1.5B-Instruct-GGUF-loom Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF f86cb2c1fa58255f8052cc32aeede1b7482d4361 qwen2.5-coder-1.5b-instruct-q4_k_m.gguf Qwen/Qwen2.5-Coder-1.5B-Instruct
+Qwen3-4B-GGUF-loom unsloth/Qwen3-4B-GGUF 22c9fc8a8c7700b76a1789366280a6a5a1ad1120 Qwen3-4B-Q4_K_M.gguf Qwen/Qwen3-4B
+Qwen3.5-4B-GGUF-loom unsloth/Qwen3.5-4B-GGUF e87f176479d0855a907a41277aca2f8ee7a09523 Qwen3.5-4B-UD-Q4_K_XL.gguf Qwen/Qwen3.5-4B
+Qwen2.5-7B-Instruct-GGUF 1bit-MONSTER/Qwen2.5-7B-Instruct-GGUF main qwen2.5-7b-instruct-q4_k_m-0000*-of-00002.gguf Qwen/Qwen2.5-7B-Instruct
+Qwen2.5-14B-Instruct-GGUF 1bit-MONSTER/Qwen2.5-14B-Instruct-GGUF main qwen2.5-14b-instruct-q4_k_m-0000*-of-00003.gguf Qwen/Qwen2.5-14B-Instruct
+XCHECK-Qwen2.5-14B-bartowski bartowski/Qwen2.5-14B-Instruct-GGUF 05244aa5d871c661c80082a15d3bce44714d068d Qwen2.5-14B-Instruct-Q4_K_M.gguf Qwen/Qwen2.5-14B-Instruct
+gpt-neox-20b-GGUF 1bit-MONSTER/gpt-neox-20b-GGUF main gpt-neox-20b.Q4_K_M.gguf EleutherAI/gpt-neox-20b
+granite-4.1-30b-GGUF 1bit-MONSTER/granite-4.1-30b-GGUF main granite-4.1-30b-Q4_K_M.gguf ibm-granite/granite-4.1-30b
+Qwen3-30B-A3B-GGUF 1bit-MONSTER/Qwen3-30B-A3B-GGUF main Qwen3-30B-A3B-Q4_K_M.gguf Qwen/Qwen3-30B-A3B
+Qwen3-Coder-30B-A3B-Instruct-GGUF 1bit-MONSTER/Qwen3-Coder-30B-A3B-Instruct-GGUF main Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf Qwen/Qwen3-Coder-30B-A3B-Instruct
+GLM-4.7-Flash-GGUF 1bit-MONSTER/GLM-4.7-Flash-GGUF main GLM-4.7-Flash-UD-Q4_K_XL.gguf zai-org/GLM-4.7-Flash
+Qwen3-32B-GGUF 1bit-MONSTER/Qwen3-32B-GGUF main Qwen3-32B-Q4_K_M.gguf Qwen/Qwen3-32B
+DeepSeek-R1-Distill-Qwen-32B-GGUF 1bit-MONSTER/DeepSeek-R1-Distill-Qwen-32B-GGUF main DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf deepseek-ai/DeepSeek-R1-Distill-Qwen-32B
+Qwen2.5-Coder-32B-Instruct-GGUF 1bit-MONSTER/Qwen2.5-Coder-32B-Instruct-GGUF main qwen2.5-coder-32b-instruct-q4_k_m.gguf Qwen/Qwen2.5-Coder-32B-Instruct
+Qwen2.5-32B-Instruct-GGUF 1bit-MONSTER/Qwen2.5-32B-Instruct-GGUF main qwen2.5-32b-instruct-q4_k_m-0000*-of-00005.gguf Qwen/Qwen2.5-32B-Instruct

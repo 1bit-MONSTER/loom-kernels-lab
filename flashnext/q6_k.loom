@@ -1,0 +1,218 @@
+// Copyright 2026 bong-water-water-bong
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Native GGML Q6_K for the Flash-Next re-target (engine#679): the UD-IQ3_XXS file stores its dense projections,
+// shared experts, head and embedding in Q6_K where the loom-fun card's file has Q8_0. These functions are the Q6_K
+// twins of the card's kernel/q8.loom dots (written here, not copied): the same bf16 activation rows, the same
+// per-lane block stride and token batching, one 32-value chunk per step.
+//
+// Q6_K record (210 bytes, 256 values): ql[128] low nibbles, qh[64] high bit pairs, sc[16] int8 scales (one per 16
+// values), d f16. Value j = d * sc[j / 16] * (q_j - 32), q_j in 0..63. For chunk c (0..7) of a record, h = c >> 2 and
+// g = c & 3: q = ((ql[64h + 32(g & 1) + l] >> 4(g >> 1)) & 15) | (((qh[32h + l] >> 2g) & 3) << 4), l = 0..31.
+// The two chunk scales are d * sc[2c] and d * sc[2c + 1], exact in f32; (q - 32) is exact in bf16.
+// Records are 210 bytes, so word loads are 2-byte aligned only.
+
+// One 32-value chunk: unsigned codes q (0..63) and the two f32 half scales. Row origin is in bytes, block selects a
+// complete record, chunk is in [0, 7].
+func.def public inline @fn_q6_k_load_chunk32(%weight: buffer, %row_origin: offset, %block: index, %chunk_value: index) -> (vector<32xi8>, f32, f32) {
+  %chunk = index.assume %chunk_value [range(%chunk_value, 0, 7)] : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %record_bytes = index.constant 210 : offset
+  %half_low_bytes = index.constant 64 : offset
+  %plane_bytes = index.constant 32 : offset
+  %qh_origin_add = index.constant 128 : offset
+  %scale_origin_add = index.constant 192 : offset
+  %d_origin_add = index.constant 208 : offset
+  %scale_pair_bytes = index.constant 2 : offset
+  %block_add = index.scale %block, %record_bytes : index, offset -> offset
+  %record = index.add %row_origin, %block_add : offset
+  %half = index.div %chunk, %c4 : index
+  %group = index.rem %chunk, %c4 : index
+  %plane = index.rem %group, %c2 : index
+  %nibble = index.div %group, %c2 : index
+  // ql[64h + 32(g & 1)]
+  %ql_half = index.scale %half, %half_low_bytes : index, offset -> offset
+  %ql_plane = index.scale %plane, %plane_bytes : index, offset -> offset
+  %ql_rel = index.add %ql_half, %ql_plane : offset
+  %ql_origin = index.add %record, %ql_rel : offset
+  // qh[32h]
+  %qh_half = index.scale %half, %plane_bytes : index, offset -> offset
+  %qh_rel = index.add %qh_origin_add, %qh_half : offset
+  %qh_origin = index.add %record, %qh_rel : offset
+  %ql_view = buffer.view %weight[%ql_origin] : buffer -> view<8xi32, align(2)>
+  %qh_view = buffer.view %weight[%qh_origin] : buffer -> view<8xi32, align(2)>
+  %ql = vector.load %ql_view[0] : view<8xi32, align(2)> -> vector<8xi32>
+  %qh = vector.load %qh_view[0] : view<8xi32, align(2)> -> vector<8xi32>
+  %c4_i = index.mul %nibble, %c4 : index
+  %low_shift_i32 = index.cast %c4_i : index to i32
+  %high_shift_index = index.mul %group, %c2 : index
+  %high_shift_i32 = index.cast %high_shift_index : index to i32
+  %low_shift = vector.splat %low_shift_i32 : vector<8xi32>
+  %high_shift = vector.splat %high_shift_i32 : vector<8xi32>
+  %nibble_mask = vector.splati 252645135 : vector<8xi32>
+  %pair_mask = vector.splati 50529027 : vector<8xi32>
+  %four = vector.splati 4 : vector<8xi32>
+  %low_shifted = vector.shrui %ql, %low_shift : vector<8xi32>
+  %low = vector.andi %low_shifted, %nibble_mask : vector<8xi32>
+  %high_shifted = vector.shrui %qh, %high_shift : vector<8xi32>
+  %high_pairs = vector.andi %high_shifted, %pair_mask : vector<8xi32>
+  %high = vector.shli %high_pairs, %four : vector<8xi32>
+  %joined = vector.ori %low, %high : vector<8xi32>
+  %codes = vector.bitcast %joined : vector<8xi32> to vector<32xi8>
+  // d * sc[2c], d * sc[2c + 1]
+  %scale_pair = index.scale %chunk, %scale_pair_bytes : index, offset -> offset
+  %scale_rel = index.add %scale_origin_add, %scale_pair : offset
+  %scale_origin = index.add %record, %scale_rel : offset
+  %scale_view = buffer.view %weight[%scale_origin] : buffer -> view<2xi8>
+  %scale_codes = vector.load %scale_view[0] : view<2xi8> -> vector<2xi8>
+  %scale_floats = vector.sitofp %scale_codes : vector<2xi8> to vector<2xf32>
+  %d_origin = index.add %record, %d_origin_add : offset
+  %d_view = buffer.view %weight[%d_origin] : buffer -> view<1xf16>
+  %d_half = view.load %d_view[0] : view<1xf16> -> f16
+  %d = scalar.extf %d_half : f16 to f32
+  %sc0 = vector.extract %scale_floats[0] : vector<2xf32> -> f32
+  %sc1 = vector.extract %scale_floats[1] : vector<2xf32> -> f32
+  %s0 = scalar.mulf %d, %sc0 : f32
+  %s1 = scalar.mulf %d, %sc1 : f32
+  func.return %codes, %s0, %s1 : vector<32xi8>, f32, f32
+}
+
+// The chunk's codes as exact bf16 operands (q - 32 in -32..31), and its two scales.
+func.def public inline @fn_q6_k_load_operands(%weight: buffer, %row_origin: offset, %block: index, %chunk: index) -> (vector<32xbf16>, f32, f32) {
+  %codes, %s0, %s1 = func.call @fn_q6_k_load_chunk32(%weight, %row_origin, %block, %chunk) : (buffer, offset, index, index) -> (vector<32xi8>, f32, f32)
+  %wide = vector.uitofp %codes : vector<32xi8> to vector<32xf32>
+  %bias = vector.splatf 32.0 : vector<32xf32>
+  %centred = vector.subf %wide, %bias : vector<32xf32>
+  %operands = vector.fptrunc %centred : vector<32xf32> to vector<32xbf16>
+  func.return %operands, %s0, %s1 : vector<32xbf16>, f32, f32
+}
+
+// One chunk against 32 bf16 activations: the two 16-value halves are reduced separately and each takes its own
+// scale before the sum (dot2f pairs 0..7 are values 0..15, pairs 8..15 are values 16..31).
+func.def inline @fn_q6_k_chunk_dot(%input_origin: offset, %operands: vector<32xbf16>, %s0: f32, %s1: f32, %input: buffer) -> (f32) {
+  %view = buffer.view %input[%input_origin] : buffer -> view<32xbf16>
+  %values = vector.load %view[0] : view<32xbf16> -> vector<32xbf16>
+  %zero = scalar.constant 0.0 : f32
+  %zeros = vector.splatf 0.0 : vector<16xf32>
+  %pairs = vector.dot2f %operands, %values, %zeros : vector<32xbf16>, vector<32xbf16>, vector<16xf32>
+  %c0 = index.constant 0 : index
+  %c8 = index.constant 8 : index
+  %first = vector.slice %pairs[%c0] : vector<16xf32> -> vector<8xf32>
+  %second = vector.slice %pairs[%c8] : vector<16xf32> -> vector<8xf32>
+  %sum0 = vector.reduce<addf> %first, %zero : vector<8xf32>, f32
+  %sum1 = vector.reduce<addf> %second, %zero : vector<8xf32>, f32
+  %scaled0 = scalar.mulf %sum0, %s0 : f32
+  %scaled = scalar.fmaf %sum1, %s1, %scaled0 : f32
+  func.return %scaled : f32
+}
+
+// Consecutive tokens share each decoded chunk (the twin of the card's batched Q8 dot): lanes stride over the row's
+// 32-value chunks; each live token keeps its own accumulator; the caller reduces across the subgroup.
+func.def public inline @fn_q6_k_batch_partial(%width: index, %group_size: index, %batch_size: index, %first: index, %end: index, %row: index, %lane: index, %stride: index, %input: buffer, %weight: buffer) -> (vector<[%group_size]xf32>) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %chunk_size = index.constant 32 : index
+  %record_values = index.constant 256 : index
+  %record_bytes = index.constant 210 : offset
+  %chunk_input_bytes = index.constant 64 : offset
+  %element_bytes = index.constant 2 : offset
+  %chunks = index.div %width, %chunk_size : index
+  %records = index.div %width, %record_values : index
+  %row_bytes = index.scale %records, %record_bytes : index, offset -> offset
+  %row_origin = index.scale %row, %row_bytes : index, offset -> offset
+  %input_row_bytes = index.scale %width, %element_bytes : index, offset -> offset
+  %initial = vector.splatf 0.0 : vector<[%group_size]xf32>
+  %result = scf.for %chunk_index = [%lane to %chunks step %stride](%sums = %initial : vector<[%group_size]xf32>) -> (vector<[%group_size]xf32>) {
+    %block = index.div %chunk_index, %c8 : index
+    %chunk = index.rem %chunk_index, %c8 : index
+    %operands, %s0, %s1 = func.call @fn_q6_k_load_operands(%weight, %row_origin, %block, %chunk) : (buffer, offset, index, index) -> (vector<32xbf16>, f32, f32)
+    %input_delta = index.scale %chunk_index, %chunk_input_bytes : index, offset -> offset
+    %next_sums = scf.for %ordinal = [%c0 to %batch_size step %c1](%current = %sums : vector<[%group_size]xf32>) -> (vector<[%group_size]xf32>) unroll schedule(linear) {
+      %token = index.add %first, %ordinal : index
+      %active = index.cmp ult, %token, %end : index
+      %prior = vector.extract %current[%ordinal] : vector<[%group_size]xf32> -> f32
+      %next_scalar = scf.if %active -> (f32) {
+        %input_row_origin = index.scale %token, %input_row_bytes : index, offset -> offset
+        %input_origin = index.add %input_row_origin, %input_delta : offset
+        %dot = func.call @fn_q6_k_chunk_dot(%input_origin, %operands, %s0, %s1, %input) : (offset, vector<32xbf16>, f32, f32, buffer) -> (f32)
+        %sum = scalar.addf %prior, %dot : f32
+        scf.yield %sum : f32
+      } else {
+        scf.yield %prior : f32
+      }
+      %next = vector.insert %next_scalar into %current[%ordinal] : f32, vector<[%group_size]xf32>
+      scf.yield %next : vector<[%group_size]xf32>
+    }
+    scf.yield %next_sums : vector<[%group_size]xf32>
+  }
+  func.return %result : vector<[%group_size]xf32>
+}
+
+amdgpu.target<gfx11-generic> @fn_q6_k_test_wave32 {subgroup_size = 32}
+
+// Test kernel (oracle tests only, not used by the card): y[token, row] = sum_k x[token, k] * W[row, k] for a Q6_K
+// matrix, bf16 in, f32 out, in the card's projection shape (4 rows per 128-thread workgroup, one wave per row,
+// lanes stride over chunks, 4-token panels).
+kernel.def target(@fn_q6_k_test_wave32) export("fn_q6_k_test_linear") @fn_q6_k_test_linear(%token_count: index, %output_width: index) {
+  %c1 = index.constant 1 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %outputs = index.assume %output_width [range(%output_width, 4, 262144), multiple_of(%output_width, 4)] : index
+  %groups = index.div %outputs, %c4 : index
+  %padded = index.add %token_count, %c3 : index
+  %batches = index.div %padded, %c4 : index
+  %threads = index.constant 128 : index
+  kernel.launch.config workgroups(%groups, %batches, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%token_count_arg: i32, %input_width_arg: i32, %output_width_arg: i32, %input_arg: buffer, %weight_arg: buffer, %output_arg: buffer) {
+  %input, %weight, %output = buffer.assume.noalias %input_arg, %weight_arg, %output_arg : buffer, buffer, buffer
+  %token_count = index.cast %token_count_arg : i32 to index
+  %input_width_raw = index.cast %input_width_arg : i32 to index
+  %output_width_raw = index.cast %output_width_arg : i32 to index
+  %tokens = index.assume %token_count [range(%token_count, 1, 4096)] : index
+  %inputs = index.assume %input_width_raw [range(%input_width_raw, 256, 16384), multiple_of(%input_width_raw, 256)] : index
+  %outputs = index.assume %output_width_raw [range(%output_width_raw, 4, 262144), multiple_of(%output_width_raw, 4)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %stride = index.constant 32 : index
+  %batch = kernel.workgroup.id<y> : index
+  %first = index.mul %batch, %c4 : index
+  %group = kernel.workgroup.id<x> : index
+  %wave = kernel.subgroup.id : index
+  %lane = kernel.subgroup.lane.id : index
+  %row = index.madd %group, %c4, %wave : index
+  %valid = index.cmp ult, %row, %outputs : index
+  scf.if %valid {
+    %partial = func.call @fn_q6_k_batch_partial(%inputs, %c4, %c4, %first, %tokens, %row, %lane, %stride, %input, %weight) : (index, index, index, index, index, index, index, index, buffer, buffer) -> (vector<[%c4]xf32>)
+    %sums = kernel.subgroup.reduce<addf> %partial : vector<[%c4]xf32>
+    %leader = index.cmp eq, %lane, %c0 : index
+    scf.if %leader {
+      %origin = index.constant 0 : offset
+      %view = buffer.view %output[%origin] : buffer -> view<[%tokens]x[%outputs]xf32>
+      scf.for %ordinal = [%c0 to %c4 step %c1] unroll schedule(linear) {
+        %token = index.add %first, %ordinal : index
+        %live = index.cmp ult, %token, %tokens : index
+        scf.if %live {
+          %sum = vector.extract %sums[%ordinal] : vector<[%c4]xf32> -> f32
+          view.store %sum, %view[%token, %row] : f32, view<[%tokens]x[%outputs]xf32>
+        }
+      }
+    }
+  }
+  kernel.return
+}

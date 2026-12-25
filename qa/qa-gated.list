@@ -1,0 +1,4 @@
+# <audit row repo> <file repo> <file revision> <file> <upstream full-precision repo>; smallest first (gated: needs HF_TOKEN)
+gemma-3-1b-it-GGUF 1bit-MONSTER/gemma-3-1b-it-GGUF main gemma-3-1b-it-Q4_K_M.gguf google/gemma-3-1b-it
+gemma-2-2b-it-GGUF 1bit-MONSTER/gemma-2-2b-it-GGUF main gemma-2-2b-it-Q4_K_M.gguf google/gemma-2-2b-it
+gemma-2-9b-it-GGUF 1bit-MONSTER/gemma-2-9b-it-GGUF main gemma-2-9b-it-Q4_K_M.gguf google/gemma-2-9b-it

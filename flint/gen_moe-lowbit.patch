@@ -1,0 +1,13 @@
+--- kit/gen_moe.py.orig  (loom-skills 618f89e starter + flint-example)
++++ kit/gen_moe.py
+@@ -17 +17,2 @@
+-FMT = {"q4_0": 18, "q4_k": 144, "q5_k": 176, "q6_k": 210, "q8_0": 34, "q5_0": 22, "mxfp4": 17}
++FMT = {"q4_0": 18, "q4_k": 144, "q5_k": 176, "q6_k": 210, "q8_0": 34, "q5_0": 22, "mxfp4": 17,
++       "iq4_nl": 18, "iq4_xs": 136, "q3_k": 110, "iq3_s": 110}   # cl-i679 flint: the low-bit expert formats (formats.py sizes)
+@@ -19 +20,2 @@
+-SB = {"q4_0": 32, "q4_k": 256, "q5_k": 256, "q6_k": 256, "q8_0": 32, "q5_0": 32, "mxfp4": 32}
++SB = {"q4_0": 32, "q4_k": 256, "q5_k": 256, "q6_k": 256, "q8_0": 32, "q5_0": 32, "mxfp4": 32,
++      "iq4_nl": 32, "iq4_xs": 256, "q3_k": 256, "iq3_s": 256}
+@@ -150 +150 @@ (route_decode: the bf16 router-weight load is unrolled per expert slot; %wraw was not renamed)
+-    loads = "\n".join(load.replace("%wv", f"%wv{u}").replace("%e,", f"%ex{u},") for u in range(U))
++    loads = "\n".join(load.replace("%wraw", f"%wraw{u}").replace("%wv", f"%wv{u}").replace("%e,", f"%ex{u},") for u in range(U))
