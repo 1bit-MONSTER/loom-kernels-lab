@@ -1,0 +1,76 @@
+From 2d08195d443cd7761bc5d92ee5dd59fb02ef7d9c Mon Sep 17 00:00:00 2001
+From: bong-water-water-bong <bong-water-water-bong@1bit.gg>
+Date: Mon, 23 Nov 2026 21:05:21 -0400
+Subject: [PATCH] starter/vision: inkling2v NumPy reference encoder (Inkling 2
+ ViT: CLS + learned grid + 2-D RoPE + layer scale, 2x2 merge, erf-GELU
+ projector)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../loom-port-llm/starter/vision/ref_vit.py   | 48 +++++++++++++++++++
+ 1 file changed, 48 insertions(+)
+
+diff --git a/skills/loom-port-llm/starter/vision/ref_vit.py b/skills/loom-port-llm/starter/vision/ref_vit.py
+index a128b39..2e18ac7 100644
+--- a/skills/loom-port-llm/starter/vision/ref_vit.py
++++ b/skills/loom-port-llm/starter/vision/ref_vit.py
+@@ -222,8 +222,56 @@ def bilinear_hp(grid, oh, ow):
+     fy = (ys - y0)[:, None, None]; fx = (xs - x0)[None, :, None]; g = grid
+     return ((g[y0][:, x0] * (1 - fx) + g[y0][:, x1] * fx) * (1 - fy) + (g[y1][:, x0] * (1 - fx) + g[y1][:, x1] * fx) * fy).astype(np.float32)
+ 
++def inkling2v(W, KV, img, normalized=False):
++    """Inkling 2 ViT (clip.projector_type inkling2v; upstream llama.cpp tools/mtmd/models/inkling2v.cpp, 5c008e000).
++    CLS token (class_embd + class_position_embd) before the patches; learned 32x32 position grid resized bilinearly
++    (half-pixel) to the patch grid; pre-LN; LayerNorm blocks with q/k/v/out biases, 2-D RoPE (normal / adjacent pairs,
++    x on the first half of each head, y on the second, theta 10000; CLS at (0, 0), patches 1-indexed) and layer scale
++    (ls1 after attention, ls2 after the erf-GELU FFN); CLS dropped; 2x2 merge (features ordered my, mx, E);
++    mm.1 -> erf-GELU -> mm.2. img: float32 [H, W, 3] in [0, 1], H and W multiples of patch * merge (the preprocessor pads
++    with -1 after normalization)."""
++    P = KV["clip.vision.patch_size"]; E = KV["clip.vision.embedding_length"]; NH = KV["clip.vision.attention.head_count"]
++    eps = KV.get("clip.vision.attention.layer_norm_epsilon", 1e-5); D = E // NH; m = KV.get("clip.vision.spatial_merge_size", 2)
++    x = img if normalized else (img - np.array(KV["clip.vision.image_mean"], np.float32)) / np.array(KV["clip.vision.image_std"], np.float32)
++    Hh, Ww = x.shape[0] // P, x.shape[1] // P
++    patches = x.reshape(Hh, P, Ww, P, 3).transpose(0, 2, 4, 1, 3).reshape(Hh, Ww, 3 * P * P)
++    h = patches @ W["v.patch_embd.weight"].reshape(E, -1).T
++    if "v.patch_embd.bias" in W: h = h + W["v.patch_embd.bias"]
++    n = int(round(math.sqrt(W["v.position_embd.weight"].shape[0])))
++    pe = W["v.position_embd.weight"].reshape(n, n, E)
++    h = (h + (pe if (Hh, Ww) == (n, n) else bilinear_hp(pe, Hh, Ww))).reshape(Hh * Ww, E)
++    cls = (W["v.class_embd"].reshape(1, E) + W["v.class_position_embd.weight"].reshape(1, E))
++    h = tr("embeddings", np.concatenate([cls, h], 0))
++    xs = np.concatenate([[0.0], np.tile(np.arange(Ww), Hh) + 1.0]); ys = np.concatenate([[0.0], np.repeat(np.arange(Hh), Ww) + 1.0])
++    h = tr("pre_ln", ln(h, W["v.pre_ln.weight"], W["v.pre_ln.bias"], eps))
++    half = D // 2; i = np.arange(half // 2); inv = 10000.0 ** (-2.0 * i / half)
++    def rope_norm(t, pos):  # adjacent pairs within one half
++        ang = pos[:, None] * inv[None]; c, s_ = np.cos(ang).astype(np.float32), np.sin(ang).astype(np.float32)
++        a, b = t[..., 0::2], t[..., 1::2]; out = np.empty_like(t); out[..., 0::2] = a * c - b * s_; out[..., 1::2] = a * s_ + b * c; return out
++    def rope(t):
++        return np.concatenate([rope_norm(t[..., :half], xs), rope_norm(t[..., half:], ys)], -1)
++    nb = len({k.split(".")[2] for k in W if k.startswith("v.blk.")})
++    for li in range(nb):
++        p = f"v.blk.{li}."
++        cur = ln(h, W[p + "ln1.weight"], W[p + "ln1.bias"], eps)
++        q, k, v = (Lin(W, p + nm)(cur).reshape(-1, NH, D).transpose(1, 0, 2) for nm in ("attn_q", "attn_k", "attn_v"))
++        q, k = rope(q), rope(k)
++        sc = q @ k.transpose(0, 2, 1) / math.sqrt(D)
++        sc -= sc.max(-1, keepdims=True); a = np.exp(sc); a /= a.sum(-1, keepdims=True)
++        o = Lin(W, p + "attn_out")((a @ v).transpose(1, 0, 2).reshape(-1, E))
++        if p + "ls1.weight" in W: o = o * W[p + "ls1.weight"]
++        h = h + o
++        cur = ln(h, W[p + "ln2.weight"], W[p + "ln2.bias"], eps)
++        f = Lin(W, p + "ffn_down")(gelu_erf(Lin(W, p + "ffn_up")(cur)))
++        if p + "ls2.weight" in W: f = f * W[p + "ls2.weight"]
++        h = tr(f"layer_out-{li}", h + f)
++    if "v.post_ln.weight" in W: h = ln(h, W["v.post_ln.weight"], W["v.post_ln.bias"], eps)
++    g = tr("encoder_out", h[1:]).reshape(Hh // m, m, Ww // m, m, E).transpose(0, 2, 1, 3, 4).reshape(-1, E * m * m)
++    return Lin(W, "mm.2")(gelu_erf(Lin(W, "mm.1")(g)))
++
+ ENCODERS = {"muse-glimmer": lambda W, KV, img: muse_glimmer(W, KV, img, normalized=True), "gemma4v": gemma4v, "qwen3vl_merger": lambda W, KV, img: qwen_vl(W, KV, img, normalized=True)}
+ ENCODERS["qwen2.5vl_merger"] = ENCODERS["qwen3vl_merger"]
++ENCODERS["inkling2v"] = lambda W, KV, img: inkling2v(W, KV, img, normalized=True)
+ 
+ if __name__ == "__main__":
+     W, KV = load(sys.argv[1]); pt = KV.get("clip.vision.projector_type") or KV.get("clip.projector_type")
+-- 
+2.53.0
+

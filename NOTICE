@@ -1,0 +1,41 @@
+loom-kernels-lab
+Copyright 2026 bong-water-water-bong
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). Every file carries the full notice in its own header,
+except data files (*.json, *.jsonl, *.cfg, *.csv, *.tsv, and the roofline outputs optimize-all/*.txt), the patch files (*.patch, which `git am` / `git apply` must
+read unchanged; this NOTICE carries the notice for them), and the generated card packages under cards-v2026.50/
+(byte-pinned by their model.json.lock and SHA256SUMS; cards-v2026.50/LICENSE-CARDS.md carries the notice for them).
+
+Lane working branches of our Loom kernels, generators, references (oracles) and gate scripts for the 1bit engine's
+GPU route, published as one squashed commit per branch.
+
+Third-party material
+--------------------
+
+- starter-patches/*.patch, glm-deepseek2/kit/starter.patch, zaya1/kit/starter.patch: our changes to
+  loom-fun/loom-skills' port starter, as patches against loom-skills. The diff context lines are loom-skills' own code:
+  MIT License, Copyright (c) 2026 Loom Fun contributors (https://github.com/loom-fun/loom-skills). The full MIT text,
+  verbatim from loom-skills' LICENSE: LICENSES/MIT-loom-skills.txt.
+
+- AMD hrx-loom-library (https://github.com/ROCm/hrx-system, the hrx-loom SDK): Apache License 2.0 WITH LLVM-exception.
+  The following files say they are adapted from its program/text/qwen3_8/chat.loom:
+  (none in this branch)
+  Every other program here is written for the hrx-loom SDK's interfaces (the Loom IR, loom-serve, loom-fetch); no other
+  SDK code is included.
+
+- inkling2/gen_mxfp8_prefill.py, gen_nvfp4_dense.py, gen_nvfp4_gemm.py (and the .loom programs they emit), and
+  native/gen_nvpub_gemv.py's structure: derived from the Loom programs of loom-fun cards
+  (e.g. https://huggingface.co/loom-fun/unsloth-Inkling-2-Mini-loom), Apache License 2.0 (the cards' declared licence),
+  the loom-fun authors. The NVFP4 / MXFP8 kernel bodies are our own.
+
+- ggml (https://github.com/ggml-org/ggml, via llama.cpp): MIT License, Copyright (c) 2023-2026 The ggml authors. The
+  quantization lookup tables (kvalues_iq4nl and the IQ grids, from ggml-common.h) in flashnext/experts_down.loom and
+  flashnext/gen/kquant_lanes.loom, where present in this branch. The full MIT text: LICENSES/MIT-ggml.txt.
+
+- qwen38/ (where present): generators that rebind the loom-fun Quark-MXFP4 Qwen3.8-27B card's kernels (MIT, the
+  loom-fun authors); the card's kernels themselves are fetched, not included.
+
+- GGUF checkpoints, safetensors checkpoints and tokenizers are referenced, not redistributed.
+
+Reference only (no code copied): the published method papers cited in actsparse/RESULT.md (TEAL, arXiv 2408.14690;
+CATS; R-Sparse) and QuaRot (Hadamard rotation).

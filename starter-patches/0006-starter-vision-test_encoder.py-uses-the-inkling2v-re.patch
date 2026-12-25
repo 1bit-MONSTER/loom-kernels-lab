@@ -1,0 +1,27 @@
+From ea88fd2e8537cd23a21d03a9a5204a60a55ad93e Mon Sep 17 00:00:00 2001
+From: bong-water-water-bong <bong-water-water-bong@1bit.gg>
+Date: Tue, 24 Nov 2026 02:51:32 -0400
+Subject: [PATCH 1/4] starter/vision: test_encoder.py uses the inkling2v
+ reference for inkling2v (was falling back to qwen_vl)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ skills/loom-port-llm/starter/vision/test_encoder.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/skills/loom-port-llm/starter/vision/test_encoder.py b/skills/loom-port-llm/starter/vision/test_encoder.py
+index c15e054..ad32838 100644
+--- a/skills/loom-port-llm/starter/vision/test_encoder.py
++++ b/skills/loom-port-llm/starter/vision/test_encoder.py
+@@ -38,7 +38,7 @@ for kern, grid, args in p.ops:
+     cs.launch(kern, [arg(g) for g in grid], [arg(a) for a in args])
+ pre = img.astype(np.float32) / 255.0
+ W_, KV = st_load.load([path], vis) if ST else R.load(path)
+-ref = {"gemma4v": R.gemma4v, "muse-glimmer": R.muse_glimmer}.get(c["family"], R.qwen_vl)(W_, KV, pre).astype(np.float32)
++ref = {"gemma4v": R.gemma4v, "muse-glimmer": R.muse_glimmer, "inkling2v": R.inkling2v}.get(c["family"], R.qwen_vl)(W_, KV, pre).astype(np.float32)
+ np.save(os.path.join(d, "ref.npy"), ref)
+ atol = float(sys.argv[4]) if len(sys.argv) > 4 else 0.05
+ RTOL = sys.argv[5] if len(sys.argv) > 5 else "5.0e-2"
+-- 
+2.53.0
+

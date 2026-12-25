@@ -1,0 +1,318 @@
+From 6be4aee3561d5582ea2e7b0946d58f275d68f827 Mon Sep 17 00:00:00 2001
+From: bong-water-water-bong <bong-water-water-bong@1bit.gg>
+Date: Mon, 23 Nov 2026 22:13:58 -0400
+Subject: [PATCH] starter/vision: inkling2v encoder plan (CLS row, raster_cls
+ 2-D RoPE, layer scale, spatial-outer 2x2 merge, T1/T1p rows)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../loom-port-llm/starter/vision/encoder.py   |  59 ++++++++-
+ .../starter/vision/gen_component.py           |   6 +-
+ .../starter/vision/gen_vision.py              | 119 ++++++++++++++++--
+ .../starter/vision/test_encoder.py            |   4 +-
+ 4 files changed, 174 insertions(+), 14 deletions(-)
+
+diff --git a/skills/loom-port-llm/starter/vision/encoder.py b/skills/loom-port-llm/starter/vision/encoder.py
+index 4c3b39a..b2c2806 100644
+--- a/skills/loom-port-llm/starter/vision/encoder.py
++++ b/skills/loom-port-llm/starter/vision/encoder.py
+@@ -7,7 +7,7 @@ except ImportError:
+     gguf = None
+ import gen_vision as G
+ 
+-FAMILIES = ("gemma4v", "qwen3vl_merger", "qwen2.5vl_merger", "muse-glimmer")
++FAMILIES = ("gemma4v", "qwen3vl_merger", "qwen2.5vl_merger", "muse-glimmer", "inkling2v")
+ QWEN_VL = ("qwen3vl_merger", "qwen2.5vl_merger")   # 2x2-block token order, vision M-RoPE, 2x2 merge MLP
+ 
+ def _kv(r, k, default=None):
+@@ -55,6 +55,10 @@ def config(path):
+     if missing:
+         raise SystemExit(f"STOP: deepstack layers {missing} have no v.deepstack.N.* tensors")
+     c["out_row"] = c["out"] * (1 + len(c["deepstack"]))
++    # inkling2v: a CLS row before the patches -> the ViT runs over T1 = T + 1 rows (padded T1p); the merge drops it
++    c["cls"] = "v.class_embd" in tens
++    if fam == "inkling2v":
++        c["act"] = "gelu_erf"
+     return c
+ 
+ def config_st(vision):
+@@ -106,6 +110,8 @@ def build(c):
+         pk_ = p.k(G.place_cols(c["out"], c["out_row"], k * c["out"])); p.launch(pk_, [S(rows)], [S(rows), B(xbuf), B("out")])
+     def add(xbuf, ybuf, rows, width):
+         ak = p.k(G.ew("add")); p.launch(ak, [S(f"{rows}*{width}")], [S(f"{rows}*{width}"), B(xbuf), B(ybuf), B(xbuf)])
++    if fam == "inkling2v":
++        return _build_inkling2v(c, p, lin, norm, add, W, B, S)
+     # --- pixels + patch embedding + positions ---
+     order = "block2" if fam in QWEN_VL else "raster"
+     def nmode(w):   # LayerNorm when the norm has a bias, else RMSNorm with weight (Qwen2.5-VL)
+@@ -198,10 +204,55 @@ def build(c):
+         lin("m2", h2, c["out"], "mm.2.weight", "out", "M")
+     return p
+ 
++def _build_inkling2v(c, p, lin, norm, add, W, B, S):
++    """Inkling 2 ViT (upstream llama.cpp mtmd_graph_inkling2v, 5c008e000): patch embed -> + bilinear (half-pixel) learned
++    grid -> CLS row (class_embd + class_position_embd) in front -> pre-LN -> blocks (LN, q/k/v/out with biases, 2-D RoPE
++    normal pairs: x first half / y second, CLS (0, 0), patches 1-indexed; ls1 layer scale; LN, erf-GELU FFN; ls2) -> drop
++    CLS, 2x2 merge in (my, mx, E) order -> mm.1 -> erf-GELU -> mm.2. Rows: T1 = T + 1 (padded T1p); merged rows M."""
++    E, NH, D, FF, P, m = c["E"], c["NH"], c["D"], c["ffn"], c["patch"], c["merge"]
++    pk = p.k(G.pixels(c["mean"], c["std"]))
++    p.launch(pk, [S("n_pix")], [S("n_pix"), B("pix"), B("pixf")])
++    bias = "v.patch_embd.bias" in c["tensors"]
++    pe = p.k(G.patch_embed(P, E, fmt_of(c, "v.patch_embd.weight"), "raster", False, bias))
++    p.launch(pe, [S("T")], [S("T"), S("gw"), S("img_w"), B("pixf"), W("v.patch_embd.weight")] + ([W("v.patch_embd.bias")] if bias else []) + [B("a")])
++    pk2 = p.k(G.pos_interp(E, c["pos_n"], "raster", align_corners=False))
++    p.launch(pk2, [S("T")], [S("T"), S("gw"), S("gh"), W("v.position_embd.weight"), B("a")])
++    ck = p.k(G.cls_concat(E))
++    p.launch(ck, [S("T1")], [S("T1"), B("a"), W("v.class_embd"), W("v.class_position_embd.weight"), B("h")])
++    norm("h", "h", "T1", E, "ln", "v.pre_ln.weight", "v.pre_ln.bias")
++    cs = p.k(G.col_scale(E))
++    for i in range(c["layers"]):
++        b = f"v.blk.{i}."
++        norm("h", "x", "T1", E, "ln", b + "ln1.weight", b + "ln1.bias")
++        for nm, buf in (("attn_q", "q"), ("attn_k", "k"), ("attn_v", "v")):
++            lin("x", E, E, b + nm + ".weight", buf, "T1", bias=b + nm + ".bias")
++        for buf in ("q", "k"):
++            rk = p.k(G.rope("normal_halves", D, NH, E, 0, "raster_cls")); p.launch(rk, [S("T1")], [S("T1"), S("gw"), B(buf)])
++        ak = p.k(G.attention(D, NH, E, 0, 0, 0, D ** -0.5))
++        p.launch(ak, [S("T1")], [S("T1"), S("gw"), B("q"), B("k"), B("v"), B("o")])
++        lin("o", E, E, b + "attn_out.weight", "a", "T1", bias=b + "attn_out.bias")
++        if b + "ls1.weight" in c["tensors"]:
++            p.launch(cs, [S("T1")], [S("T1"), B("a"), W(b + "ls1.weight"), B("a")])
++        add("h", "a", "T1", E)
++        norm("h", "x", "T1", E, "ln", b + "ln2.weight", b + "ln2.bias")
++        lin("x", E, FF, b + "ffn_up.weight", "f", "T1", act="gelu_erf", bias=b + "ffn_up.bias")
++        lin("f", FF, E, b + "ffn_down.weight", "a", "T1", bias=b + "ffn_down.bias")
++        if b + "ls2.weight" in c["tensors"]:
++            p.launch(cs, [S("T1")], [S("T1"), B("a"), W(b + "ls2.weight"), B("a")])
++        add("h", "a", "T1", E)
++    if "v.post_ln.weight" in c["tensors"]:
++        norm("h", "h", "T1", E, "ln", "v.post_ln.weight", "v.post_ln.bias")
++    sk = p.k(G.shuffle(E, m, order="spatial_outer", src_off=1))
++    p.launch(sk, [S("M")], [S("M"), S("gw"), S("T1"), B("h"), B("m_in")])
++    hid = c["tensors"]["mm.1.weight"]["shape"][1]
++    lin("m_in", E * m * m, hid, "mm.1.weight", "m1", "M", act="gelu_erf", bias="mm.1.bias")
++    lin("m1", hid, c["out"], "mm.2.weight", "out", "M", bias="mm.2.bias")
++    return p
++
+ def buffers(c, T, M):
+     """Element counts (f32 unless noted) per buffer for T tokens / M merged tokens (rows padded)."""
+-    Tp = -(-T // 256) * 256; Mp = -(-M // 64) * 64
+-    return {n: (Tp if r == "Tp" else Mp) * w for n, (r, w, _) in buffer_exprs(c).items()}
++    Tp = -(-(T + (1 if c.get("cls") else 0)) // 256) * 256; Mp = -(-M // 64) * 64
++    return {n: (Tp if r in ("Tp", "T1p") else Mp) * w for n, (r, w, _) in buffer_exprs(c).items()}
+ 
+ def buffer_exprs(c):
+     """name -> (rows variable 'Tp' | 'Mp', width in elements, bytes per element) for the command program."""
+@@ -213,6 +264,8 @@ def buffer_exprs(c):
+     b = dict(h=("Tp", E, 4), x=("Tp", xw, 4), q=("Tp", 3 * E, 4), k=("Tp", E, 4), v=("Tp", E, 4), o=("Tp", E, 4), a=("Tp", E, 4),
+              f=("Tp", FF, 4), g=("Tp", FF, 4), xs=("Tp", wide, 4), x16=("Tp", wide, 2), sc=("Tp", 2, 4),
+              m_in=("Mp", E * c["merge"] ** 2, 4), m1=("Mp", hid, 4), m2=("Mp", hid, 4), out=("Mp", c.get("out_row", c["out"]), 4))
++    if c.get("cls"):   # inkling2v: every [tokens] buffer holds the CLS row too
++        b = {n: (("T1p" if r == "Tp" else r), w, e) for n, (r, w, e) in b.items()}
+     if c.get("deepstack"):   # one projection's rows before they are placed in the wide output row
+         b["dso"] = ("Mp", c["out"], 4)
+     return b
+diff --git a/skills/loom-port-llm/starter/vision/gen_component.py b/skills/loom-port-llm/starter/vision/gen_component.py
+index bc096ce..45ea892 100644
+--- a/skills/loom-port-llm/starter/vision/gen_component.py
++++ b/skills/loom-port-llm/starter/vision/gen_component.py
+@@ -134,6 +134,10 @@ command.def public @vision_encode() launch(%weights: buffer, %input: buffer, %ou
+   %mh = index.div %gh, %cm : index
+   %mw = index.div %gw, %cm : index
+   %M = index.mul %mh, %mw : index
++  %T1 = index.add %T, %c1 : index
++  %T1_up = index.add %T1, %c255 : index
++  %T1_t = index.div %T1_up, %c256 : index
++  %T1p = index.mul %T1_t, %c256 : index
+   %T_up = index.add %T, %c255 : index
+   %T_t = index.div %T_up, %c256 : index
+   %Tp = index.mul %T_t, %c256 : index
+@@ -177,7 +181,7 @@ command.def public @vision_encode() launch(%weights: buffer, %input: buffer, %ou
+     consts = {}
+     def scalar(expr):
+         """index SSA for a plan scalar expression."""
+-        if expr in ("T", "Tp", "M", "Mp", "gw", "gh", "n_pix", "NH"):
++        if expr in ("T", "Tp", "T1", "T1p", "M", "Mp", "gw", "gh", "n_pix", "NH"):
+             return "%" + expr
+         if expr == "img_w":
+             return "%img_w"
+diff --git a/skills/loom-port-llm/starter/vision/gen_vision.py b/skills/loom-port-llm/starter/vision/gen_vision.py
+index 5de878b..2231f59 100644
+--- a/skills/loom-port-llm/starter/vision/gen_vision.py
++++ b/skills/loom-port-llm/starter/vision/gen_vision.py
+@@ -378,6 +378,12 @@ def order_code(order, t="%t", gw="%gw"):
+     if order == "raster":
+         return f'''  %py = index.div {t}, {gw} : index
+   %px = index.rem {t}, {gw} : index'''
++    if order == "raster_cls":   # inkling2v: token 0 is the CLS row, patch t >= 1 sits at raster index t - 1
++        return f'''  %t_ge1 = index.max {t}, %c1 : index
++  %t_pat = index.sub %t_ge1, %c1 : index
++  %py = index.div %t_pat, {gw} : index
++  %px = index.rem %t_pat, {gw} : index
++  %is_cls = index.cmp eq, {t}, %c0 : index'''
+     if order == "block2":   # 2x2 merge blocks contiguous: t = ((ty * gw/2 + tx) * 2 + dy) * 2 + dx
+         return f'''  %c2o = index.constant 2 : index
+   %c4o = index.constant 4 : index
+@@ -813,6 +819,12 @@ $PAIR
+ }
+ ''', NAME=name, NP=NP, NPM1=NP - 1, WORK=NP * NH, D=D, DM1=D - 1, O=O, S=S, OFF=off, MAXROWS=MAXROWS, ORDER=order_code(order),
+             Q=D // 4, HALF=D // 2, LNTH=repr(2.0 * math.log(theta)), PAIR=ROPE_PAIR[mode])
++    if order == "raster_cls":   # CLS at (0, 0), patches 1-indexed (upstream inkling2v: pos 0 then x + 1, y + 1)
++        old = "  %pxf = scalar.sitofp %pxo : i32 to f32\n  %pyf = scalar.sitofp %pyo : i32 to f32"
++        assert old in src
++        src = src.replace(old, "  %zero_i = scalar.constant 0 : i32\n  %pxc = scf.select %is_cls, %zero_i, %pxo : i32\n"
++                               "  %pyc = scf.select %is_cls, %zero_i, %pyo : i32\n"
++                               "  %pxf = scalar.sitofp %pxc : i32 to f32\n  %pyf = scalar.sitofp %pyc : i32 to f32")
+     return name, src
+ 
+ # ---- attention: one 32-lane wave per (query, head); online softmax over all (or same-window) keys ----
+@@ -996,9 +1008,12 @@ def avgpool(E, k, scale):
+ }
+ ''', NAME=name, E=E, K=k, SCALE=repr(float(scale) / (k * k)), MAXROWS=MAXROWS).replace("%cKK", "%ckk").replace("  %ck = index.constant", f"  %ckk = index.constant {k * k} : index\n  %ck = index.constant", 1)
+ 
+-def shuffle(E, m):
+-    """muse-glimmer pixel shuffle: raster [gh, gw, E] -> [(gh/m)*(gw/m), E*m*m], out[o][c*m*m + s] = x[(oy*m+ry, ox*m+rx)][c]."""
+-    name = f"v_shuffle{m}_{E}"; MM = m * m
++def shuffle(E, m, order="channel_outer", src_off=0):
++    """Pixel shuffle / patch merge: raster [gh, gw, E] -> [(gh/m)*(gw/m), E*m*m].
++    channel_outer (muse-glimmer): out[o][c*m*m + s] = x[(oy*m+ry, ox*m+rx)][c];
++    spatial_outer (inkling2v, llama.cpp build_patch_merge_permute): out[o][s*E + c], s = ry*m + rx.
++    src_off: rows before the patches in x (inkling2v: 1, the CLS row)."""
++    name = f"v_shuffle{m}_{E}" + ("" if order == "channel_outer" else "_so") + (f"_o{src_off}" if src_off else ""); MM = m * m
+     return name, T('''kernel.def export("$NAME") @$NAME(%out_tokens: index) {
+   %c1 = index.constant 1 : index
+   %c256 = index.constant 256 : index
+@@ -1024,21 +1039,109 @@ def shuffle(E, m):
+   %yv = buffer.view %y[%zero] : buffer -> view<[%out_tokens]x$EOxf32>
+   scf.for %f = [%lane to %cEO step %c256] {
+     %bf = index.assume %f [lt(%f, %cEO)] : index
+-    %c = index.div %bf, %cmm : index
+-    %bc = index.assume %c [lt(%c, $E)] : index
+-    %s = index.rem %bf, %cmm : index
++$SPLIT
+     %ry = index.div %s, %cm : index
+     %rx = index.rem %s, %cm : index
+     %yy = index.madd %oy, %cm, %ry : index
+     %xx = index.madd %ox, %cm, %rx : index
+-    %src = index.madd %yy, %gw, %xx : index
++    %src0 = index.madd %yy, %gw, %xx : index
++    %coff = index.constant $OFF : index
++    %src = index.add %src0, %coff : index
+     %bs = index.assume %src [lt(%src, %tokens)] : index
+     %val = view.load %xv[%bs, %bc] : view<[%tokens]x$Exf32> -> f32
+     view.store %val, %yv[%o, %bf] : f32, view<[%out_tokens]x$EOxf32>
+   }
+   kernel.return
+ }
+-''', NAME=name, E=E, M=m, MM=MM, EO=E * MM, MAXROWS=MAXROWS)
++''', NAME=name, E=E, M=m, MM=MM, EO=E * MM, MAXROWS=MAXROWS, OFF=src_off,
++             SPLIT=(SPLIT_CO if order == "channel_outer" else SPLIT_SO).replace("$MM", str(MM)).replace("$E", str(E)))
++
++SPLIT_CO = """    %c = index.div %bf, %cmm : index
++    %bc = index.assume %c [lt(%c, $E)] : index
++    %s = index.rem %bf, %cmm : index"""
++SPLIT_SO = """    %cE = index.constant $E : index
++    %s0 = index.div %bf, %cE : index
++    %s = index.assume %s0 [lt(%s0, $MM)] : index
++    %c = index.rem %bf, %cE : index
++    %bc = index.assume %c [lt(%c, $E)] : index"""
++def col_scale(N):
++    """y[r, c] = x[r, c] * w[c] (inkling2v layer scale ls1 / ls2); y may be x."""
++    name = f"v_colscale_{N}"
++    return name, T('''kernel.def export("$NAME") @$NAME(%rows: index) {
++  %c1 = index.constant 1 : index
++  %c256 = index.constant 256 : index
++  %cg = index.constant $CG : index
++  kernel.launch.config workgroups(%rows, %cg, %c1) workgroup_size(%c256, %c1, %c1) : index
++} launch(%rows_arg: index, %x: buffer, %w: buffer, %y: buffer) {
++  %rows = index.assume %rows_arg [range(%rows_arg, 1, $MAXROWS)] : index
++  %c256 = index.constant 256 : index
++  %cols = index.constant $N : index
++  %row_id = kernel.workgroup.id<x> : index
++  %row = index.assume %row_id [lt(%row_id, %rows)] : index
++  %cgi = kernel.workgroup.id<y> : index
++  %lid = kernel.workitem.id<x> : index
++  %c = index.madd %cgi, %c256, %lid : index
++  %live = index.cmp ult, %c, %cols : index
++  scf.if %live {
++    %bc = index.assume %c [lt(%c, %cols)] : index
++    %zero = index.constant 0 : offset
++    %xv = buffer.view %x[%zero] : buffer -> view<[%rows]x$Nxf32>
++    %wv = buffer.view %w[%zero] : buffer -> view<$Nxf32>
++    %x0 = view.load %xv[%row, %bc] : view<[%rows]x$Nxf32> -> f32
++    %w0 = view.load %wv[%bc] : view<$Nxf32> -> f32
++    %r = scalar.mulf %x0, %w0 : f32
++    %yv = buffer.view %y[%zero] : buffer -> view<[%rows]x$Nxf32>
++    view.store %r, %yv[%row, %bc] : f32, view<[%rows]x$Nxf32>
++  }
++  kernel.return
++}
++''', NAME=name, N=N, MAXROWS=MAXROWS, CG=(N + 255) // 256)
++
++
++def cls_concat(E):
++    """inkling2v: y[0] = cls + cls_pos; y[t] = x[t - 1] for t in 1..rows-1 (x = the embedded, positioned patches)."""
++    name = f"v_cls_concat_{E}"
++    return name, T('''kernel.def export("$NAME") @$NAME(%rows: index) {
++  %c1 = index.constant 1 : index
++  %c256 = index.constant 256 : index
++  %cg = index.constant $CG : index
++  kernel.launch.config workgroups(%rows, %cg, %c1) workgroup_size(%c256, %c1, %c1) : index
++} launch(%rows_arg: index, %x: buffer, %cls: buffer, %clspos: buffer, %y: buffer) {
++  %rows = index.assume %rows_arg [range(%rows_arg, 2, $MAXROWS)] : index
++  %c0 = index.constant 0 : index
++  %c1 = index.constant 1 : index
++  %c256 = index.constant 256 : index
++  %cols = index.constant $E : index
++  %row_id = kernel.workgroup.id<x> : index
++  %row = index.assume %row_id [lt(%row_id, %rows)] : index
++  %cgi = kernel.workgroup.id<y> : index
++  %lid = kernel.workitem.id<x> : index
++  %c = index.madd %cgi, %c256, %lid : index
++  %live = index.cmp ult, %c, %cols : index
++  scf.if %live {
++    %bc = index.assume %c [lt(%c, %cols)] : index
++    %zero = index.constant 0 : offset
++    %yv = buffer.view %y[%zero] : buffer -> view<[%rows]x$Exf32>
++    %first = index.cmp eq, %row, %c0 : index
++    scf.if %first {
++      %cv = buffer.view %cls[%zero] : buffer -> view<$Exf32>
++      %pv = buffer.view %clspos[%zero] : buffer -> view<$Exf32>
++      %a = view.load %cv[%bc] : view<$Exf32> -> f32
++      %b = view.load %pv[%bc] : view<$Exf32> -> f32
++      %s = scalar.addf %a, %b : f32
++      view.store %s, %yv[%row, %bc] : f32, view<[%rows]x$Exf32>
++    } else {
++      %xv = buffer.view %x[%zero] : buffer -> view<[%rows]x$Exf32>
++      %src0 = index.sub %row, %c1 : index
++      %src = index.assume %src0 [lt(%src0, %rows)] : index
++      %v = view.load %xv[%src, %bc] : view<[%rows]x$Exf32> -> f32
++      view.store %v, %yv[%row, %bc] : f32, view<[%rows]x$Exf32>
++    }
++  }
++  kernel.return
++}
++''', NAME=name, E=E, MAXROWS=MAXROWS, CG=(E + 255) // 256)
++
+ 
+ def place_cols(N, NT, off):
+     """y[r, off + c] = x[r, c] for x [rows, N] and y [rows, NT]: one projection into its slice of a wider output row
+diff --git a/skills/loom-port-llm/starter/vision/test_encoder.py b/skills/loom-port-llm/starter/vision/test_encoder.py
+index efbe42f..c15e054 100644
+--- a/skills/loom-port-llm/starter/vision/test_encoder.py
++++ b/skills/loom-port-llm/starter/vision/test_encoder.py
+@@ -17,9 +17,9 @@ d = os.environ.get("VISION_TEST_DIR", os.path.join(__import__("tempfile").gettem
+ rng = np.random.default_rng(5)
+ # smooth synthetic image (u8)
+ yy, xx = np.mgrid[0:H, 0:Wd]; img = np.stack([(127 + 120 * np.sin(xx / 7.0)), (127 + 120 * np.cos(yy / 5.0)), ((xx + yy) % 256)], -1).astype(np.uint8)
+-vals = dict(T=T, Tp=-(-T // 256) * 256, M=M, Mp=-(-M // 64) * 64, gw=gw, gh=gh, img_w=Wd, n_pix=H * Wd * 3, NH=c["NH"])
++vals = dict(T=T, Tp=-(-T // 256) * 256, T1=T + 1, T1p=-(-(T + 1) // 256) * 256, M=M, Mp=-(-M // 64) * 64, gw=gw, gh=gh, img_w=Wd, n_pix=H * Wd * 3, NH=c["NH"])
+ def ev(expr):
+-    return int(eval(expr.replace("Tp", str(vals["Tp"])).replace("Mp", str(vals["Mp"])), {}, {k: v for k, v in vals.items()}))
++    return int(eval(expr.replace("T1p", str(vals["T1p"])).replace("Tp", str(vals["Tp"])).replace("Mp", str(vals["Mp"])), {}, {k: v for k, v in vals.items()}))
+ raw = st_load.raw_weights([path], vis) if ST else {t.name: np.array(t.data).reshape(-1).view(np.int8) for t in gguf.GGUFReader(path).tensors}
+ cs = V.Case("t_encoder_" + c["family"].replace("-", "_"), d)
+ bufs = {n: cs.out((sz,), "f16" if n == "x16" else "f32") for n, sz in EN.buffers(c, T, M).items()}
+-- 
+2.53.0
+

@@ -1,0 +1,29 @@
+From 0940cb9dfdd5ef8d998bc9c7d2445af86632f314 Mon Sep 17 00:00:00 2001
+From: bong-water-water-bong <bong-water-water-bong@1bit.gg>
+Date: Tue, 24 Nov 2026 02:52:10 -0400
+Subject: [PATCH 2/4] starter/vision/tests/run_tests.sh: a test that crashes or
+ prints no result line fails (it passed silently)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ skills/loom-port-llm/starter/vision/tests/run_tests.sh | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/skills/loom-port-llm/starter/vision/tests/run_tests.sh b/skills/loom-port-llm/starter/vision/tests/run_tests.sh
+index 8f9e5a0..e4ea2d0 100755
+--- a/skills/loom-port-llm/starter/vision/tests/run_tests.sh
++++ b/skills/loom-port-llm/starter/vision/tests/run_tests.sh
+@@ -6,7 +6,9 @@ here=$(cd "$(dirname "$0")" && pwd); T=${PY:-${LOOM_ROOT:-$HOME/loom}/.tools/bin
+ export VENV=${VENV:-${LOOM_ROOT:-$HOME/loom}/.venv}
+ cd "$here"
+ for t in test_basic test_gemm test_embed test_attn test_resize_hdr; do
+-  out=$("$T" "$t.py" 2>&1); echo "$out" | grep -E "^(PASS|FAIL|COMPILE)"; echo "$out" | grep -q -E "^(FAIL|COMPILE)" && bad=1
++  out=$("$T" "$t.py" 2>&1); rc=$?; echo "$out" | grep -E "^(PASS|FAIL|COMPILE)"; echo "$out" | grep -q -E "^(FAIL|COMPILE)" && bad=1
++  # a test that crashed (traceback, missing tool) printed no result line: that is a failure, not a pass
++  if [ $rc -ne 0 ] || ! echo "$out" | grep -q -E "^(PASS|FAIL|COMPILE)"; then echo "FAIL $t: exit $rc, no result line"; echo "$out" | tail -6 | sed 's/^/  /'; bad=1; fi
+ done
+ if [ -n "${1:-}" ]; then
+   out=$("$T" ../test_encoder.py "$1" "$2" "$3" 10 1.0e+00 2>&1); echo "$out" | tail -3
+-- 
+2.53.0
+

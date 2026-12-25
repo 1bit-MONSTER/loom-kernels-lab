@@ -1,0 +1,27 @@
+From 380e0a7c40bac249eff8c41df7f9da8805daeea4 Mon Sep 17 00:00:00 2001
+From: bong-water-water-bong <bong-water-water-bong@1bit.gg>
+Date: Tue, 24 Nov 2026 02:52:30 -0400
+Subject: [PATCH 3/4] starter/vision/vk_common.py: VENV may hold loom-test
+ directly (an unpacked wheel's scripts/), not only bin/ or Scripts/
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ skills/loom-port-llm/starter/vision/vk_common.py | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/skills/loom-port-llm/starter/vision/vk_common.py b/skills/loom-port-llm/starter/vision/vk_common.py
+index 64e5cef..2fb8b9d 100644
+--- a/skills/loom-port-llm/starter/vision/vk_common.py
++++ b/skills/loom-port-llm/starter/vision/vk_common.py
+@@ -2,6 +2,8 @@
+ import os, re, sys, json, subprocess, numpy as np
+ VENV = os.environ.get("VENV", os.path.expanduser("~/loom/.venv"))
+ BIN = os.path.join(VENV, "bin") if os.path.isdir(os.path.join(VENV, "bin")) else os.path.join(VENV, "Scripts")
++if os.path.exists(os.path.join(VENV, "loom-test")):   # VENV may be a directory holding the tools (an unpacked wheel's scripts/)
++    BIN = VENV
+ def ty(a):
+     d = {np.float32: "f32", np.int32: "i32", np.int8: "i8", np.uint8: "i8", np.float16: "f16"}[a.dtype.type]
+     return f"tensor<{'x'.join(str(s) for s in a.shape)}x{d}>"
+-- 
+2.53.0
+

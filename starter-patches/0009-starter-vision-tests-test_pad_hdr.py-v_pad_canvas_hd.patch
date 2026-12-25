@@ -1,0 +1,70 @@
+From 1b067cf0048b477a27a04cccae33b77fbbc80ee9 Mon Sep 17 00:00:00 2001
+From: bong-water-water-bong <bong-water-water-bong@1bit.gg>
+Date: Tue, 24 Nov 2026 02:53:00 -0400
+Subject: [PATCH 4/4] starter/vision/tests: test_pad_hdr.py (v_pad_canvas_hdr
+ vs the inkling2v pad rule: pad cases exact, a downscale case writes nothing)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../starter/vision/tests/run_tests.sh         |  2 +-
+ .../starter/vision/tests/test_pad_hdr.py      | 35 +++++++++++++++++++
+ 2 files changed, 36 insertions(+), 1 deletion(-)
+ create mode 100644 skills/loom-port-llm/starter/vision/tests/test_pad_hdr.py
+
+diff --git a/skills/loom-port-llm/starter/vision/tests/run_tests.sh b/skills/loom-port-llm/starter/vision/tests/run_tests.sh
+index e4ea2d0..37bd79a 100755
+--- a/skills/loom-port-llm/starter/vision/tests/run_tests.sh
++++ b/skills/loom-port-llm/starter/vision/tests/run_tests.sh
+@@ -5,7 +5,7 @@
+ here=$(cd "$(dirname "$0")" && pwd); T=${PY:-${LOOM_ROOT:-$HOME/loom}/.tools/bin/python}; bad=0
+ export VENV=${VENV:-${LOOM_ROOT:-$HOME/loom}/.venv}
+ cd "$here"
+-for t in test_basic test_gemm test_embed test_attn test_resize_hdr; do
++for t in test_basic test_gemm test_embed test_attn test_resize_hdr test_pad_hdr; do
+   out=$("$T" "$t.py" 2>&1); rc=$?; echo "$out" | grep -E "^(PASS|FAIL|COMPILE)"; echo "$out" | grep -q -E "^(FAIL|COMPILE)" && bad=1
+   # a test that crashed (traceback, missing tool) printed no result line: that is a failure, not a pass
+   if [ $rc -ne 0 ] || ! echo "$out" | grep -q -E "^(PASS|FAIL|COMPILE)"; then echo "FAIL $t: exit $rc, no result line"; echo "$out" | tail -6 | sed 's/^/  /'; bad=1; fi
+diff --git a/skills/loom-port-llm/starter/vision/tests/test_pad_hdr.py b/skills/loom-port-llm/starter/vision/tests/test_pad_hdr.py
+new file mode 100644
+index 0000000..ea8b429
+--- /dev/null
++++ b/skills/loom-port-llm/starter/vision/tests/test_pad_hdr.py
+@@ -0,0 +1,35 @@
++"""inkling2v pad kernel (v_pad_canvas_hdr) vs preprocess.py: when the canvas is the 40-aligned source size the source is
++copied top-left into the canvas and the rest is 0 (-1 after normalization); otherwise the kernel writes nothing (the resize
++passes' output stays). Exact (byte copies)."""
++import os, sys, tempfile, numpy as np
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++import gen_component as GC, vk_common as V
++d = os.environ.get("VISION_TEST_DIR", os.path.join(tempfile.gettempdir(), "loom_vision_tests")); os.makedirs(d, exist_ok=True)
++rng = np.random.default_rng(11); ok = True
++name, src = GC.pad_kernel(40); cases = []; refs = []
++up = lambda v: (v + 39) // 40 * 40
++#            src w, h, cin, canvas w, h            (the last case: canvas != align_up(source) -> no write)
++for (sw, sh, cin, dw, dh) in [(41, 97, 3, 80, 120), (640, 480, 4, 640, 480), (4096, 40, 3, 4120, 40), (3000, 2300, 3, 2920, 2240)]:
++    img = rng.integers(0, 256, (sh, sw, cin)).astype(np.uint8)
++    off = 64 + 96
++    payload = np.zeros(off + img.size, np.uint8); payload[off:] = img.reshape(-1)
++    hdr = np.zeros(16, np.int32); hdr[:6] = [sw, sh, cin, off, dw, dh]; payload[:64] = hdr.view(np.uint8)
++    pre = np.full((dh, dw, 3), 7, np.uint8)            # stands for the resize passes' output
++    if (up(sw), up(sh)) == (dw, dh):
++        ref = np.zeros((dh, dw, 3), np.uint8); ref[:sh, :sw] = img[..., :3]
++    else:
++        ref = pre.copy()
++    fn = f"got_pad_{sw}x{sh}_{cin}.npy"; refs.append((fn, ref))
++    c = V.Case(f"t_pad_{sw}x{sh}_{cin}", d)
++    oh = c.lit(dh); ow = c.lit(dw); pa = c.arr(payload); pix = c.arr(pre.reshape(-1))
++    c.launch(name, [oh, ow], [oh, ow, pa, pix])
++    c.lines.append(f'  check.file.write.npy value({pix[0]}) path("{fn}") mode(always) : {pix[1]}'); cases.append(c)
++ok = V.run(src, cases, d) and ok
++for fn, ref in refs:
++    p = os.path.join(d, fn)
++    if not os.path.exists(p):
++        print("FAIL", fn, "not written"); ok = False; continue
++    got = np.load(p).view(np.uint8).reshape(ref.shape)
++    good = np.array_equal(got, ref)
++    print(("PASS" if good else "FAIL"), fn, "differing bytes", int((got != ref).sum())); ok &= bool(good)
++sys.exit(0 if ok else 1)
+-- 
+2.53.0
+
