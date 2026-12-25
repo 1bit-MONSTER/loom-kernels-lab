@@ -1,0 +1,12 @@
+# The 9 loom-draft cards from the v2026.50 staged payload, as carried by v2026.52.
+# Their pinned repos/revisions 404 as of 2026-12-20; these files are the pinned bytes
+# (sha256 verified against engine os/v3/puppy/loom-cards.pin, 134/134 files).
+XHToken-Spark-X2.5-4B-loom  loom-draft/XHToken-Spark-X2.5-4B-loom@80c55f6be46b297285da740b6e88f9fe4cbadc1a
+bartowski-Mellum2.1-12B-A2.5B-Thinking-loom  loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom@bf03e35d72ee065a0141294e51ce15d4c1ffb571
+bartowski-Phi-3.5-mini-instruct-loom  loom-draft/bartowski-Phi-3.5-mini-instruct-loom@e539ce6aba7e22f6ec5f76e5cb994d6ebafa5e4e
+bartowski-Qwen2.5-0.5B-Instruct-loom  loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom@e1cefa486daf969b511e2dff24e4427157e75aa8
+bartowski-granite-3.1-1b-a400m-instruct-loom  loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom@d14333ddc36c1213b85db038befe3698bf84b51c
+ggml-org-Qwen3-1.7B-loom  loom-draft/ggml-org-Qwen3-1.7B-loom@2fec5040f5848e4008d24dfa387ed2c3f67c67c1
+ggml-org-SmolLM3-3B-loom  loom-draft/ggml-org-SmolLM3-3B-loom@8a8fe46952048cb358791a0b3636cbd08b7b9c09
+unsloth-Qwen3-VL-4B-Instruct-loom  loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom@a2515a250a62a28903087f64ae0f692e2cf55ee7
+unsloth-Qwen3.5-0.8B-loom  loom-draft/unsloth-Qwen3.5-0.8B-loom@cdf4d8f14b178b74d22aa7a861660604a8092e27

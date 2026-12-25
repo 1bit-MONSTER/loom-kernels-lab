@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "scope": "assets",
+  "origins": {
+    "checkpoint": {
+      "requested": {
+        "kind": "hf",
+        "repository": "bartowski/granite-3.1-1b-a400m-instruct-GGUF",
+        "revision": "940d2e1f9f65330615c7c8e980e6c5ac73d3360c"
+      },
+      "resolved": {
+        "revision": "940d2e1f9f65330615c7c8e980e6c5ac73d3360c"
+      }
+    }
+  },
+  "files": [
+    {
+      "origin": "@checkpoint/granite-3.1-1b-a400m-instruct-Q4_K_M.gguf",
+      "size": 821847360,
+      "sha256": "3a2ec1c2a78cb29d901e29bbf5162dcd03381e13803d2cbdcff838d4d08142eb"
+    },
+    {
+      "origin": "tokenizer.json",
+      "size": 1712880,
+      "sha256": "a4f3fae4481ba9a1363e2db22734ee9ae00e8912816102ee88b28862ae4ff891"
+    }
+  ]
+}

@@ -1,0 +1,318 @@
+{
+ "card": {
+  "features": {
+   "api": {
+    "status": "yes",
+    "value": {
+     "endpoint": "/v1/chat/completions",
+     "style": "openai"
+    }
+   },
+   "audio": {
+    "status": "n/a",
+    "value": null
+   },
+   "concurrency": {
+    "status": "yes",
+    "value": {
+     "pending_requests": null,
+     "rows": 4
+    }
+   },
+   "context": {
+    "status": "yes",
+    "value": {
+     "native": 131072,
+     "tokens": 131072
+    }
+   },
+   "image_input": {
+    "status": "n/a",
+    "value": null
+   },
+   "max_output_tokens": {
+    "status": "yes",
+    "value": {
+     "max_tokens": 4096
+    }
+   },
+   "reasoning_effort": {
+    "status": "n/a",
+    "value": null
+   },
+   "sampling": {
+    "status": "unknown",
+    "value": null
+   },
+   "speculative_decoding": {
+    "status": "n/a",
+    "value": null
+   },
+   "thinking": {
+    "status": "n/a",
+    "value": null
+   },
+   "tool_calling": {
+    "status": "n/a",
+    "value": null
+   }
+  },
+  "license": "apache-2.0",
+  "tags": [
+   "loom-reference-set",
+   "loom-target-set"
+  ]
+ },
+ "devices": {
+  "radeon-r9700": {
+   "quick_start": {
+    "args": [
+     "--pool_backing=fixed",
+     "--parameter_mode=preload"
+    ],
+    "device": "amdgpu://?completion_spin_ns=4294967295",
+    "preset": "chat"
+   },
+   "state": "not_measured"
+  },
+  "strix-halo": {
+   "gates": {},
+   "performance": {
+    "baseline": {
+     "args": "-ngl 99 -cram 0 -c 65536 -np 1",
+     "name": "llama.cpp",
+     "version": "llamacpp-rocm/b1374"
+    },
+    "sessions": [
+     {
+      "aggregate": "median",
+      "commands": [],
+      "date": "2026-11-25",
+      "metrics": {
+       "decode": {
+        "baseline": 311.3,
+        "baseline_runs": [
+         304.08,
+         305.28,
+         312.85,
+         312.6,
+         312.87,
+         310.01
+        ],
+        "loom": 393.6,
+        "loom_runs": [
+         402.75,
+         335.23,
+         342.59,
+         399.03,
+         402.21,
+         388.15
+        ]
+       },
+       "decode_2k": {
+        "baseline": 249.7,
+        "baseline_runs": [
+         251.88,
+         251.36,
+         247.87,
+         249.8,
+         249.5,
+         247.57
+        ],
+        "loom": 301.2,
+        "loom_runs": [
+         301.33,
+         258.32,
+         271.3,
+         302.06,
+         302.02,
+         301.11
+        ]
+       },
+       "decode_32k": {
+        "baseline": 86.7,
+        "baseline_runs": [
+         87.3,
+         86.71,
+         86.61,
+         86.67,
+         86.53,
+         87.36
+        ],
+        "loom": 88.6,
+        "loom_runs": [
+         88.64,
+         88.92,
+         88.68,
+         88.4,
+         88.42,
+         88.59
+        ]
+       },
+       "prefill_16k": {
+        "baseline": 5833.0,
+        "baseline_runs": [
+         5841.2,
+         5873.3,
+         5849.9,
+         5824.8,
+         5808.6,
+         5816.2
+        ],
+        "loom": 10045.2,
+        "loom_runs": [
+         10159.0,
+         10114.7,
+         9999.6,
+         9973.2,
+         10016.7,
+         10073.8
+        ]
+       },
+       "prefill_1k": {
+        "baseline": 8936.4,
+        "baseline_runs": [
+         9534.9,
+         9548.7,
+         8753.1,
+         9119.7,
+         8692.7,
+         8656.6
+        ],
+        "loom": 17143.8,
+        "loom_runs": [
+         17017.5,
+         17115.9,
+         17157.2,
+         17371.6,
+         17130.4,
+         17228.1
+        ]
+       },
+       "prefill_2k": {
+        "baseline": 8329.9,
+        "baseline_runs": [
+         9393.9,
+         9343.4,
+         8336.2,
+         8323.5,
+         8288.6,
+         8268.0
+        ],
+        "loom": 16673.2,
+        "loom_runs": [
+         16661.8,
+         16684.7,
+         16561.6,
+         16933.0,
+         16609.7,
+         16889.8
+        ]
+       },
+       "prefill_32k": {
+        "baseline": 4002.5,
+        "baseline_runs": [
+         4013.9,
+         4023.7,
+         4003.6,
+         3999.6,
+         3998.2,
+         4001.4
+        ],
+        "loom": 6479.2,
+        "loom_runs": [
+         6506.0,
+         6499.6,
+         6486.5,
+         6472.0,
+         6471.4,
+         6472.0
+        ]
+       },
+       "prefill_8k": {
+        "baseline": 7253.9,
+        "baseline_runs": [
+         7156.8,
+         7294.6,
+         7366.9,
+         7283.5,
+         7161.7,
+         7224.3
+        ],
+        "loom": 13821.5,
+        "loom_runs": [
+         13816.7,
+         13882.0,
+         13869.3,
+         13826.4,
+         13810.1,
+         13757.1
+        ]
+       },
+       "streams4": {
+        "baseline": 728.2,
+        "baseline_runs": [
+         728.2,
+         714.4,
+         731.5
+        ],
+        "loom": 879.4,
+        "loom_runs": [
+         881.9,
+         879.4,
+         871.9
+        ]
+       }
+      },
+      "programs_sha256": "d163681cf3c92126de1c7f22f05fecae4afbb2a6054497ba3da4626151e9f9a1",
+      "runs": {
+       "decode_prefill": 6,
+       "samples": {
+        "decode_2k": 3,
+        "decode_32k": 3,
+        "prefill_8k": 3
+       },
+       "streams4": 3
+      },
+      "source": "devlab-45678711145"
+     }
+    ]
+   },
+   "quick_start": {
+    "args": [
+     "--pool_backing=fixed",
+     "--parameter_mode=preload"
+    ],
+    "device": "amdgpu://?completion_spin_ns=4294967295",
+    "preset": "chat"
+   }
+  }
+ },
+ "repo": "loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom",
+ "report": "generated",
+ "schema": "loom-card/3",
+ "sources": {
+  "devlab-45678711145": {
+   "device": {
+    "cpu": "AMD Strix Halo (DevLab Dispatch runner X2-LA03-S01-D06)",
+    "os": "Linux"
+   },
+   "hrx_loom": {
+    "artifact_id": null,
+    "basis": "install.log of the run",
+    "branch": null,
+    "hrx_loom": "0.2.0",
+    "hrx_system_sha": null,
+    "recovered": true,
+    "source": "pypi",
+    "wheel_sha256": null
+   },
+   "kind": "devlab",
+   "run": "45678711145",
+   "url": "https://github.com/loom-fun/loom-next/actions/runs/45678711145"
+  }
+ },
+ "versions": {
+  "card_generator": "6facf9ad6acd3252746ab941da73dd4da7543710"
+ }
+}

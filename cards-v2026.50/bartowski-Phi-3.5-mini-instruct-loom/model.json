@@ -1,0 +1,92 @@
+{
+ "schema_version": 1,
+ "model": {
+  "id": "phi-3.5-mini-instruct",
+  "name": "Phi 3.5 Mini Instruct (Loom port, GGUF)"
+ },
+ "programs": {
+  "source": {
+   "inputs": [
+    {
+     "path": "program/prepare.loom",
+     "data": [
+      "weights.loom",
+      "llm_config.json"
+     ]
+    },
+    "program/control.loom",
+    "program/storage.loom",
+    "program/service.loom"
+   ],
+   "libraries": [
+    "program/llm.loom"
+   ]
+  }
+ },
+ "services": {
+  "chat": {
+   "kind": "text",
+   "version": 1
+  }
+ },
+ "variants": {
+  "gguf": {
+   "services": {
+    "chat": {
+     "programs": [
+      "source"
+     ],
+     "config": {
+      "llm.card": true,
+      "llm.logits": false
+     },
+     "parameters": {
+      "model": {
+       "files": [
+        {
+         "path": "parameter/Phi-3.5-mini-instruct-Q4_K_M.gguf",
+         "format": "gguf",
+         "origin": "@checkpoint/Phi-3.5-mini-instruct-Q4_K_M.gguf"
+        }
+       ]
+      }
+     },
+     "tokenizers": {
+      "text": "tokenizer.json"
+     }
+    }
+   }
+  }
+ },
+ "presets": {
+  "chat": {
+   "service": "chat",
+   "variant": "gguf",
+   "programs": "source",
+   "execution": {
+    "rows": 4,
+    "context_capacity": 131072,
+    "prefill_capacity": 1024,
+    "max_tokens": 4096
+   }
+  },
+  "chat-r9700": {
+   "service": "chat",
+   "variant": "gguf",
+   "programs": "source",
+   "execution": {
+    "rows": 4,
+    "context_capacity": 73728,
+    "prefill_capacity": 1024,
+    "max_tokens": 4096
+   }
+  }
+ },
+ "origins": {
+  "checkpoint": {
+   "kind": "hf",
+   "repository": "bartowski/Phi-3.5-mini-instruct-GGUF",
+   "revision": "6d70da17e749a471ccb62ade694486011a75cda3"
+  }
+ }
+}

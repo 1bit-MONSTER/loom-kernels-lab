@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "scope": "assets",
+  "origins": {
+    "checkpoint": {
+      "requested": {
+        "kind": "hf",
+        "repository": "bartowski/Phi-3.5-mini-instruct-GGUF",
+        "revision": "6d70da17e749a471ccb62ade694486011a75cda3"
+      },
+      "resolved": {
+        "revision": "6d70da17e749a471ccb62ade694486011a75cda3"
+      }
+    }
+  },
+  "files": [
+    {
+      "origin": "@checkpoint/Phi-3.5-mini-instruct-Q4_K_M.gguf",
+      "size": 2393232672,
+      "sha256": "e4165e3a71af97f1b4820da61079826d8752a2088e313af0c7d346796c38eff5"
+    },
+    {
+      "origin": "tokenizer.json",
+      "size": 1283650,
+      "sha256": "022908afb101befddfb5c939aafaac97a53fdb50875573f5010ced73f2cd6a6c"
+    }
+  ]
+}

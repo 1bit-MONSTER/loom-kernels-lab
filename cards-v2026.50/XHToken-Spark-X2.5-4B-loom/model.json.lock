@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "scope": "assets",
+  "origins": {
+    "checkpoint": {
+      "requested": {
+        "kind": "hf",
+        "repository": "XHToken/Spark-X2.5-4B-GGUF",
+        "revision": "9826e0be84e6e6e8b9668abc91421109a1df1e2d"
+      },
+      "resolved": {
+        "revision": "9826e0be84e6e6e8b9668abc91421109a1df1e2d"
+      }
+    }
+  },
+  "files": [
+    {
+      "origin": "@checkpoint/Spark-X2.5-4B-Q4_K_M.gguf",
+      "size": 2600224352,
+      "sha256": "adfcfa19a4ed6a5985da8bf565fe15f8e1a7e131d79bae2d19d48d1c40109428"
+    },
+    {
+      "origin": "tokenizer.json",
+      "size": 5401487,
+      "sha256": "d59a72bf490899dabb879e9a1494264943f16598e518353a082d231e08db92bb"
+    }
+  ]
+}
