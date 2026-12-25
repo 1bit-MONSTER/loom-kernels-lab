@@ -1,0 +1,4 @@
+{"schema": "loom-kb/format/1", "format": "nvfp4p", "ggml_type": null, "block_size": 16, "bytes_per_block": 9,
+ "bits_per_weight": 4.5, "global_scale": "per tensor (modelopt weight_scale_2) or per expert (Inkling)",
+ "fp8_wmma_exact": false, "devices_verified": {"rdna3": true, "rdna4": true},
+ "evidence": "cl-nvfp4 STATE 22-27 Nov; native/tests + qwen38/tests vs f64 on published bytes", "private": true}

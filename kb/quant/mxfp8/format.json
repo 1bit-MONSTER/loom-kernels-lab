@@ -1,0 +1,3 @@
+{"schema": "loom-kb/format/1", "format": "mxfp8", "ggml_type": null, "block_size": 32, "bytes_per_block": 33,
+ "bits_per_weight": 8.25, "devices_verified": {"rdna3": true, "rdna4": true}, "private": true,
+ "evidence": "cl-nvfp4 STATE 22-27 Nov; Inkling-2-Mini published L20-23"}

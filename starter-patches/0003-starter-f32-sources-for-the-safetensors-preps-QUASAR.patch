@@ -1,0 +1,105 @@
+From 4fe4c2978a719e78bf72ff01fa3e144446837c0d Mon Sep 17 00:00:00 2001
+From: bong-water-water-bong <bong-water-water-bong@1bit.gg>
+Date: Fri, 27 Nov 2026 18:33:22 -0400
+Subject: [PATCH] starter: f32 sources for the safetensors preps (QUASAR-QAT
+ Qwen3.5-4B: GDN A_log and the gated norm are F32)
+
+inspect_safetensors.py accepts BF16 or F32 for a prep tensor and records src; gen_llm.py maps src f32 to the new
+'f32e' converter source; draft/prep_weights.py reads f32e per element (4 bytes, no extend). Checked on
+QUASAR-QAT/Qwen3.5-4B-QUASAR-NVFP4 @e75e3cb5 (as a Quark-shaped header dump): inspect passes (12/12 chat probes exact),
+build.py emits g_prep_f32e_f32_copy + g_prep_f32e_f32_negexp, the card is loom-opt clean.
+---
+ .../starter/draft/prep_weights.py             | 22 ++++++++++++++-----
+ skills/loom-port-llm/starter/gen_llm.py       |  5 +++--
+ .../starter/inspect_safetensors.py            |  6 ++---
+ 3 files changed, 22 insertions(+), 11 deletions(-)
+
+diff --git a/skills/loom-port-llm/starter/draft/prep_weights.py b/skills/loom-port-llm/starter/draft/prep_weights.py
+index 758ff9a..6e74dc9 100644
+--- a/skills/loom-port-llm/starter/draft/prep_weights.py
++++ b/skills/loom-port-llm/starter/draft/prep_weights.py
+@@ -18,7 +18,7 @@ one: one lane per 32-value block, llama.cpp's quantize_row_q8_0 / quantize_row_q
+ #   restricted to rows [0, N) plus every row of the added tokens (ids >= the tokenizer's base vocabulary): a reduced draft
+ #   vocabulary (FR-Spec / EAGLE-3 style). The converter dequantizes Q6_K (llama.cpp's dequantize_row_q6_K) and re-encodes
+ #   Q4_0; the output block g reads input block g (g < split) or g + skip (the tail), so one pass copies both segments.
+-SRC = {"bf16": 64, "f16": 64, "q8_0": 34, "bf16e": 2}     # bytes per 32 values of a source the converter reads (bf16e: per element)
++SRC = {"bf16": 64, "f16": 64, "q8_0": 34, "bf16e": 2, "f32e": 4}     # bytes per 32 values of a source the converter reads (bf16e / f32e: per element)
+ DST = {"q8_0": 34, "q4_0": 18, "q6_k": 210, "f32_copy": 4, "f32_add1": 4, "f32_negexp": 4}   # ... of a prepared format (f32_*: per element)
+ SRC_SUPER = {"q6_k": 210, "bf16r": 512}       # bytes per 256 values of a source with a row subset (see subset_entry); bf16r: a BF16 head (32-value units)
+ 
+@@ -171,15 +171,25 @@ def _encode(dst):
+ """
+ 
+ 
+-def _element_decode_encode(dst):
+-    return f"""    %zero_f = scalar.constant 0.0 : f32
+-    %ib = index.constant 2 : offset
++def _element_decode_encode(dst, src="bf16e"):
++    # f32e: an F32 source tensor (QUASAR-QAT Qwen3.5-4B stores GDN A_log and the gated norm as F32): 4 bytes, no extend
++    if src == "f32e":
++        load = """    %ib = index.constant 4 : offset
++    %io = index.scale %g, %ib : index, offset -> offset
++    %ia = index.add %in_origin, %io : offset
++    %src_view = buffer.view %input[%ia] : buffer -> view<1xf32>
++    %v = view.load %src_view[0] : view<1xf32> -> f32
++"""
++    else:
++        load = """    %ib = index.constant 2 : offset
+     %io = index.scale %g, %ib : index, offset -> offset
+     %ia = index.add %in_origin, %io : offset
+     %src_view = buffer.view %input[%ia] : buffer -> view<1xbf16>
+     %raw = view.load %src_view[0] : view<1xbf16> -> bf16
+     %v = scalar.extf %raw : bf16 to f32
+-{ELEMENT_OPS[dst]}    %ob = index.constant 4 : offset
++"""
++    return f"""    %zero_f = scalar.constant 0.0 : f32
++{load}{ELEMENT_OPS[dst]}    %ob = index.constant 4 : offset
+     %oo = index.scale %g, %ob : index, offset -> offset
+     %o_view = buffer.view %output[%oo] : buffer -> view<1xf32>
+     view.store %r, %o_view[0] : f32, view<1xf32>
+@@ -339,7 +349,7 @@ kernel.def export("g_prep_{n}") @g_prep_{n}(%blocks: index) {{
+   %g = index.add %base, %lane : index
+   %live = index.cmp ult, %g, %blocks : index
+   scf.if %live {{
+-{_element_decode_encode(dst) if src == "bf16e" else _decode(src) + _encode(dst)}  }}
++{_element_decode_encode(dst, src) if src in ("bf16e", "f32e") else _decode(src) + _encode(dst)}  }}
+   kernel.return
+ }}
+ 
+diff --git a/skills/loom-port-llm/starter/gen_llm.py b/skills/loom-port-llm/starter/gen_llm.py
+index 1ea6dec..15fb472 100644
+--- a/skills/loom-port-llm/starter/gen_llm.py
++++ b/skills/loom-port-llm/starter/gen_llm.py
+@@ -6643,8 +6643,9 @@ if __name__ == "__main__":
+     MB_USED = {n: e for n, e in MBLK_PREP.items() if f'"{n}"' in text}   # MTP_BLOCK_PREP: the NextN block's matrices the programs read
+     if SRC_PREP or MB_USED or VHEAD_PREP or PHEAD_MAIN:
+         import prep_weights
+-        entries = {t["hf"]: ("bf16e", "f32_" + t["prep"]["op"], int(math.prod(t["shape"]))) for t in SRC_PREP.values()}
+-        assert all(t["prep"]["src"] == "bf16" for t in SRC_PREP.values()), "prepared tensors are bf16 in the checkpoint"
++        assert all(t["prep"]["src"] in ("bf16", "f32") for t in SRC_PREP.values()), "prepared tensors are bf16 or f32 in the checkpoint"
++        entries = {t["hf"]: ({"bf16": "bf16e", "f32": "f32e"}[t["prep"]["src"]], "f32_" + t["prep"]["op"], int(math.prod(t["shape"])))
++                   for t in SRC_PREP.values()}
+         entries.update({TENS[n]["hf"]: e for n, e in MB_USED.items()})
+         entries.update(PHEAD_MAIN)
+         if VHEAD_PREP:   # the verified head: a Q8_0 copy of every row, HEAD_PIECE_ROWS rows per prepared tensor
+diff --git a/skills/loom-port-llm/starter/inspect_safetensors.py b/skills/loom-port-llm/starter/inspect_safetensors.py
+index 1456086..ad09e2f 100644
+--- a/skills/loom-port-llm/starter/inspect_safetensors.py
++++ b/skills/loom-port-llm/starter/inspect_safetensors.py
+@@ -158,10 +158,10 @@ def tensor_entries(src, fam, prod, layer_types, n_mtp):
+         used.add(hf)
+         shape = list(reversed(t["shape"]))        # GGUF order: [K (fastest), rows]
+         if spec.get("prep"):
+-            if t["dtype"] != "BF16":
+-                sys.exit(f"{hf}: prep {spec['prep']} expects bf16, found {t['dtype']}")
++            if t["dtype"] not in ("BF16", "F32"):
++                sys.exit(f"{hf}: prep {spec['prep']} expects bf16 or f32, found {t['dtype']}")
+             shp = [t["shape"][-1], t["shape"][0]] if spec.get("shape") else list(t["shape"])   # conv1d [C, 1, K] -> internal [K, C]
+-            e = {"type": "f32", "shape": shp, "hf": hf, "prep": {"src": "bf16", "op": spec["prep"]}}
++            e = {"type": "f32", "shape": shp, "hf": hf, "prep": {"src": t["dtype"].lower(), "op": spec["prep"]}}
+             out[internal] = e
+             return
+         stem = hf[:-len(".weight")] if hf.endswith(".weight") else None
+-- 
+2.53.0
+
