@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "scope": "assets",
+  "origins": {
+    "checkpoint": {
+      "requested": {
+        "kind": "hf",
+        "repository": "bartowski/Mellum2.1-12B-A2.5B-Thinking-GGUF",
+        "revision": "355e97042763a75b33efc51efd731ce0149413d4"
+      },
+      "resolved": {
+        "revision": "355e97042763a75b33efc51efd731ce0149413d4"
+      }
+    }
+  },
+  "files": [
+    {
+      "origin": "@checkpoint/Mellum2.1-12B-A2.5B-Thinking-Q4_K_M.gguf",
+      "size": 8819358432,
+      "sha256": "7adfc5bc1f8bf180db6e94c9d207600aadbe7b9368314b8533d6c4df1d7b8fea"
+    },
+    {
+      "origin": "tokenizer.json",
+      "size": 3559384,
+      "sha256": "287370d3d856b58cd399d9fc63d47196b85823b1ceb77ebf6609ccf499a5e2c0"
+    }
+  ]
+}

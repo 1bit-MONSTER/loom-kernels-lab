@@ -1,0 +1,318 @@
+{
+ "card": {
+  "features": {
+   "api": {
+    "status": "yes",
+    "value": {
+     "endpoint": "/v1/chat/completions",
+     "style": "openai"
+    }
+   },
+   "audio": {
+    "status": "n/a",
+    "value": null
+   },
+   "concurrency": {
+    "status": "yes",
+    "value": {
+     "pending_requests": null,
+     "rows": 4
+    }
+   },
+   "context": {
+    "status": "yes",
+    "value": {
+     "native": 131072,
+     "tokens": 131072
+    }
+   },
+   "image_input": {
+    "status": "n/a",
+    "value": null
+   },
+   "max_output_tokens": {
+    "status": "yes",
+    "value": {
+     "max_tokens": 4096
+    }
+   },
+   "reasoning_effort": {
+    "status": "n/a",
+    "value": null
+   },
+   "sampling": {
+    "status": "unknown",
+    "value": null
+   },
+   "speculative_decoding": {
+    "status": "n/a",
+    "value": null
+   },
+   "thinking": {
+    "status": "n/a",
+    "value": null
+   },
+   "tool_calling": {
+    "status": "n/a",
+    "value": null
+   }
+  },
+  "license": "mit",
+  "tags": [
+   "loom-reference-set",
+   "loom-target-set"
+  ]
+ },
+ "devices": {
+  "radeon-r9700": {
+   "quick_start": {
+    "args": [
+     "--pool_backing=fixed",
+     "--parameter_mode=preload"
+    ],
+    "device": "amdgpu://?completion_spin_ns=4294967295",
+    "preset": "chat-r9700"
+   },
+   "state": "not_measured"
+  },
+  "strix-halo": {
+   "gates": {},
+   "performance": {
+    "baseline": {
+     "args": "-ngl 99 -cram 0 -c 65536 -np 1",
+     "name": "llama.cpp",
+     "version": "llamacpp-rocm/b1374"
+    },
+    "sessions": [
+     {
+      "aggregate": "median",
+      "commands": [],
+      "date": "2026-11-25",
+      "metrics": {
+       "decode": {
+        "baseline": 77.7,
+        "baseline_runs": [
+         77.89,
+         77.66,
+         77.74,
+         77.65,
+         77.28,
+         77.44
+        ],
+        "loom": 80.9,
+        "loom_runs": [
+         81.94,
+         80.91,
+         81.19,
+         78.19,
+         80.4,
+         80.93
+        ]
+       },
+       "decode_2k": {
+        "baseline": 52.3,
+        "baseline_runs": [
+         52.51,
+         52.22,
+         52.22,
+         52.37,
+         52.23,
+         52.28
+        ],
+        "loom": 57.3,
+        "loom_runs": [
+         57.52,
+         57.38,
+         57.49,
+         56.0,
+         56.99,
+         57.28
+        ]
+       },
+       "decode_32k": {
+        "baseline": 6.6,
+        "baseline_runs": [
+         6.57,
+         6.58,
+         6.58,
+         6.54,
+         6.59,
+         6.57
+        ],
+        "loom": 11.5,
+        "loom_runs": [
+         11.54,
+         11.53,
+         11.53,
+         11.54,
+         11.53,
+         11.53
+        ]
+       },
+       "prefill_16k": {
+        "baseline": 835.1,
+        "baseline_runs": [
+         836.0,
+         835.0,
+         835.0,
+         834.5,
+         835.3,
+         836.2
+        ],
+        "loom": 986.8,
+        "loom_runs": [
+         984.4,
+         989.3,
+         980.7,
+         996.0,
+         980.5,
+         991.0
+        ]
+       },
+       "prefill_1k": {
+        "baseline": 1863.2,
+        "baseline_runs": [
+         1864.6,
+         1863.8,
+         1858.4,
+         1862.6,
+         1858.0,
+         1863.7
+        ],
+        "loom": 2616.9,
+        "loom_runs": [
+         2737.8,
+         2620.2,
+         2602.1,
+         2626.1,
+         2613.6,
+         2598.7
+        ]
+       },
+       "prefill_2k": {
+        "baseline": 1769.8,
+        "baseline_runs": [
+         1770.6,
+         1770.7,
+         1766.5,
+         1771.6,
+         1766.2,
+         1768.9
+        ],
+        "loom": 2777.8,
+        "loom_runs": [
+         2777.7,
+         2784.0,
+         2777.9,
+         2769.3,
+         2768.9,
+         2779.5
+        ]
+       },
+       "prefill_32k": {
+        "baseline": 494.5,
+        "baseline_runs": [
+         493.9,
+         494.2,
+         494.4,
+         494.8,
+         494.7,
+         494.8
+        ],
+        "loom": 415.8,
+        "loom_runs": [
+         416.1,
+         416.7,
+         415.4,
+         415.2,
+         413.4,
+         416.1
+        ]
+       },
+       "prefill_8k": {
+        "baseline": 1229.4,
+        "baseline_runs": [
+         1229.9,
+         1229.8,
+         1229.1,
+         1229.4,
+         1229.2,
+         1229.4
+        ],
+        "loom": 1868.7,
+        "loom_runs": [
+         1849.7,
+         1874.0,
+         1857.7,
+         1873.2,
+         1864.1,
+         1886.4
+        ]
+       },
+       "streams4": {
+        "baseline": 226.3,
+        "baseline_runs": [
+         226.0,
+         226.3,
+         226.6
+        ],
+        "loom": 275.0,
+        "loom_runs": [
+         275.1,
+         275.0,
+         274.9
+        ]
+       }
+      },
+      "programs_sha256": "a811a51211b3ff5ec748ede95a8747f3c4de2ff3ed6ef8326e444b3794243fb9",
+      "runs": {
+       "decode_prefill": 6,
+       "samples": {
+        "decode_2k": 3,
+        "decode_32k": 3,
+        "prefill_8k": 3
+       },
+       "streams4": 3
+      },
+      "source": "devlab-45681478434"
+     }
+    ]
+   },
+   "quick_start": {
+    "args": [
+     "--pool_backing=fixed",
+     "--parameter_mode=preload"
+    ],
+    "device": "amdgpu://?completion_spin_ns=4294967295",
+    "preset": "chat"
+   }
+  }
+ },
+ "repo": "loom-draft/bartowski-Phi-3.5-mini-instruct-loom",
+ "report": "generated",
+ "schema": "loom-card/3",
+ "sources": {
+  "devlab-45681478434": {
+   "device": {
+    "cpu": "AMD Strix Halo (DevLab Dispatch runner X2-LA03-S03-D01)",
+    "os": "Linux"
+   },
+   "hrx_loom": {
+    "artifact_id": null,
+    "basis": "install.log of the run",
+    "branch": null,
+    "hrx_loom": "0.2.0",
+    "hrx_system_sha": null,
+    "recovered": true,
+    "source": "pypi",
+    "wheel_sha256": null
+   },
+   "kind": "devlab",
+   "run": "45681478434",
+   "url": "https://github.com/loom-fun/loom-next/actions/runs/45681478434"
+  }
+ },
+ "versions": {
+  "card_generator": "6facf9ad6acd3252746ab941da73dd4da7543710"
+ }
+}
